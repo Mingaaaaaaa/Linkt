@@ -1,11 +1,14 @@
 import React, { useRef, useState } from 'react';
 import { ToolType } from './types';
 import { useCanvasStore } from '../store';
-import { CollaborationButton } from './components/CollaborationButton';
+import {
+  Tooltip,
+  MainMenu,
+  UndoRedoButtons,
+  CollaborationButton
+} from './components';
 import { CollaborationSession } from '../services/CollaborationService';
-import { UndoRedoButtons } from './components/UndoRedoButtons';
-import { Tooltip } from './components/Tooltip';
-import { MainMenu } from './components/MainMenu';
+
 import {
   SelectionIcon,
   RectangleIcon,
@@ -101,6 +104,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   };
 
   const tools = [
+    { name: 'hand', title: '平移 (H)', icon: HandIcon },
     { name: 'selection', title: '选择 (V)', icon: SelectionIcon },
     { name: 'rectangle', title: '矩形 (R)', icon: RectangleIcon },
     { name: 'ellipse', title: '椭圆 (O)', icon: EllipseIcon },
@@ -109,7 +113,6 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     { name: 'text', title: '文本 (T)', icon: TextIcon },
     { name: 'freeDraw', title: '自由绘制 (P)', icon: FreeDrawIcon },
     { name: 'image', title: '插入图片 (I)', icon: ImageIcon },
-    { name: 'hand', title: '平移 (H)', icon: HandIcon },
     { name: 'eraser', title: '橡皮擦 (E)', icon: EraserIcon }
   ];
 

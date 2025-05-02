@@ -161,7 +161,7 @@ export const useElementCreation = (
         // 如果有足够多的点，尝试简化路径
         let pointsToUse = newPoints;
         if (newPoints.length > 10) {
-            // pointsToUse = simplifyPath(newPoints, 0.5);
+            pointsToUse = simplifyPath(newPoints, 0.5);
         }
 
         // 更新元素

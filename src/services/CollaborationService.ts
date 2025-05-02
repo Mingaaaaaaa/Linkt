@@ -322,17 +322,12 @@ export class CollaborationService {
             version,
             originalVersion
         };
-        let socket = this.socket;
-        setTimeout(() => {
-            socket.emit(CollaborationEvent.UPDATE_ELEMENT, message);
-        }, 3000);
-        // this.socket.emit(CollaborationEvent.UPDATE_ELEMENT, message);
+
+        this.socket.emit(CollaborationEvent.UPDATE_ELEMENT, message);
     }
 
     public addElement(element: ExcalidrawElement): void {
-        if (!this.socket || !this.session) {
-            return;
-        }
+        if (!this.socket || !this.session) return;
 
         const timestamp = Date.now();
         const version = element.version || 1;

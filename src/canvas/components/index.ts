@@ -10,3 +10,8 @@ export { CollaborationCursors } from './CollaborationCursors';
 
 // 比例尺相关组件
 export { ScaleRuler } from './ScaleRuler';
+
+export { CollaborationButton } from './CollaborationButton';
+export { UndoRedoButtons } from './UndoRedoButtons';
+export { Tooltip } from './Tooltip';
+export { MainMenu } from './MainMenu';

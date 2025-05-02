@@ -15,6 +15,8 @@ import { PreviewCanvas } from './PreviewCanvas';
 interface AIDialogProps {
   open: boolean;
   onClose: () => void;
+  collaborationSession: any;
+  collaborationService: any;
 }
 
 // 动态 AI 服务调用
@@ -52,7 +54,12 @@ const aiService = async (
   }
 };
 
-export const AIDialog: React.FC<AIDialogProps> = ({ open, onClose }) => {
+export const AIDialog: React.FC<AIDialogProps> = ({
+  open,
+  onClose,
+  collaborationService,
+  collaborationSession
+}) => {
   const [prompt, setPrompt] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState('');
@@ -265,6 +272,9 @@ export const AIDialog: React.FC<AIDialogProps> = ({ open, onClose }) => {
       };
 
       addElement(elementWithNewId);
+      if (collaborationSession && collaborationSession.isConnected) {
+        collaborationService.addElement(elementWithNewId);
+      }
       selectedElementIds[randomId] = true;
     });
 

@@ -211,7 +211,6 @@ export const Canvas: React.FC<CanvasProps> = ({
     const currentElement = useCanvasStore
       .getState()
       .scene.getElementById(elementId);
-
     // 如果元素存在，记录原始版本号用于冲突检测
     if (currentElement && source === UPDATE_SOURCE.LOCAL) {
       updates = {
@@ -265,13 +264,23 @@ export const Canvas: React.FC<CanvasProps> = ({
     }
   };
 
+  const updateTextWithCollaboration = (
+    elementId: string,
+    updates: Partial<ExcalidrawElement>
+  ) => {
+    if (collaborationSession && collaborationSession.isConnected) {
+      collaborationService.updateElement(elementId, updates);
+    }
+    updateElement(elementId, updates);
+  };
+
   const {
     editingText,
     setEditingText,
     handleTextInputChange,
     handleTextInputBlur,
     handleTextInputKeyDown
-  } = useTextEditor(updateElement, forceRender);
+  } = useTextEditor(updateTextWithCollaboration, forceRender);
 
   const {
     dragInfo,
@@ -411,12 +420,6 @@ export const Canvas: React.FC<CanvasProps> = ({
 
         // 检查是否存在冲突(本地也有修改)
         if (localVersion !== (data.updates.originalVersion || 1)) {
-          console.log('冲突检测:', {
-            localVersion,
-            localTimestamp,
-            remoteVersion,
-            remoteTimestamp
-          });
           // 优先使用版本号较大的更改
           if (remoteVersion > localVersion) {
             console.log('采用远程版本(版本号更高)');
@@ -459,7 +462,6 @@ export const Canvas: React.FC<CanvasProps> = ({
           UPDATE_SOURCE.REMOTE
         );
       }
-
       requestAnimationFrame(forceRender);
     };
 
@@ -1602,7 +1604,7 @@ export const Canvas: React.FC<CanvasProps> = ({
         height: '100%',
         overflow: 'hidden',
         backgroundColor: viewBackgroundColor,
-        touchAction: 'none', // 阻止浏览器处理触摸事件
+        touchAction: 'none' // 阻止浏览器处理触摸事件
       }}
     >
       <Toolbar
@@ -1704,7 +1706,12 @@ export const Canvas: React.FC<CanvasProps> = ({
         canvasCoords={contextMenu.canvasCoords}
       />
 
-      <AIDialog open={showAIDialog} onClose={() => setShowAIDialog(false)} />
+      <AIDialog
+        open={showAIDialog}
+        onClose={() => setShowAIDialog(false)}
+        collaborationSession={collaborationSession}
+        collaborationService={collaborationService}
+      />
     </div>
   );
 };
