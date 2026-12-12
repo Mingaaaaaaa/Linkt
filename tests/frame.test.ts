@@ -592,6 +592,33 @@ test('player: seekTo 不会越过边界', async () => {
   assert.equal(host.live().length, 0);
 });
 
+test('player: 播放完成后可以重播（回到第一帧重新画）', async () => {
+  const clock = makeClock();
+  const host = new TestHost();
+  const player = createPlayer(clock);
+  const plan = normalizePlan({
+    summary: 's',
+    steps: [
+      { action: 'create', id: 's1', animate: false, elements: [rect({ id: 'a' })] },
+      { action: 'create', id: 's2', animate: false, elements: [rect({ id: 'b', x: 200 })] },
+    ],
+  });
+  player.load(plan, host);
+  player.play();
+  await run(clock, 1500);
+  assert.equal(player.getState().status, 'completed');
+  assert.equal(host.live().length, 2);
+
+  // 完成后再次播放：应回到第一帧重新开始，而不是被忽略
+  player.play();
+  assert.equal(player.getState().status, 'playing', '完成后 play() 应触发重播');
+  assert.equal(player.getState().currentIndex, 0, '重播应从第 0 帧开始');
+
+  await run(clock, 1500);
+  assert.equal(player.getState().status, 'completed', '重播应再次完成');
+  assert.equal(host.live().length, 2, '重播后元素数量应恢复');
+});
+
 // ---------------------------------------------------------------- 运行
 let failed = 0;
 for (const { name, fn } of tests) {

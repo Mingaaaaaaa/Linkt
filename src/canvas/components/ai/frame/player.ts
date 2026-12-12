@@ -241,14 +241,41 @@ export class AIPlanPlayer {
 
   play() {
     if (!this.plan || !this.host) return;
-    if (
-      this.state.status === 'playing' ||
-      this.state.status === 'completed' ||
-      this.state.status === 'error'
-    ) {
+    if (this.state.status === 'playing' || this.state.status === 'error')
+      return;
+
+    // 播放完成后再点播放：从第一帧重新开始（画布内容已被撤销回初始状态）
+    if (this.state.status === 'completed') {
+      this.restart();
       return;
     }
     this.emit({ status: 'playing', error: undefined });
+    this.advance();
+  }
+
+  /** 回到第一帧并重新播放（保留回滚记录，可再次整体撤销） */
+  restart() {
+    if (!this.plan) return;
+    this.abortCurrent();
+    // 逆序撤销所有已执行步骤，回到绘制前的画布
+    for (let i = this.executed.length - 1; i >= 0; i--) {
+      try {
+        this.executed[i].undo();
+      } catch (error) {
+        console.error('重播前回退失败:', error);
+      }
+    }
+    this.executed = [];
+    this.undoneStack = [];
+    this.emit({
+      status: 'playing',
+      currentIndex: 0,
+      activeIndex: -1,
+      progress: 0,
+      pen: null,
+      error: undefined,
+      awaitingMore: false,
+    });
     this.advance();
   }
 

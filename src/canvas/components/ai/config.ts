@@ -122,43 +122,63 @@ export const getConnection = (): AIConnection => {
 };
 
 /** 旧版本（按供应商存储）迁移 */
-const migrateLegacyConnection = (): AIConnection => {
-  const legacyProvider = localStorage.getItem(LEGACY_PROVIDER_KEY);
-  const legacyKey = legacyProvider
-    ? localStorage.getItem(`${LEGACY_PREFIX}${legacyProvider}`)
-    : null;
-  if (!legacyKey) return { ...EMPTY_CONNECTION };
+const LEGACY_PRESETS: Record<
+  string,
+  { baseURL: string; model: string; protocol: ApiProtocol }
+> = {
+  deepseek: {
+    protocol: 'openai',
+    baseURL: 'https://api.deepseek.com/v1',
+    model: 'deepseek-chat',
+  },
+  openai: {
+    protocol: 'openai',
+    baseURL: 'https://api.openai.com/v1',
+    model: 'gpt-4o-mini',
+  },
+  anthropic: {
+    protocol: 'anthropic',
+    baseURL: 'https://api.anthropic.com/v1',
+    model: 'claude-sonnet-4-20250514',
+  },
+};
 
-  const presets: Record<
-    string,
-    { baseURL: string; model: string; protocol: ApiProtocol }
-  > = {
-    deepseek: {
-      protocol: 'openai',
-      baseURL: 'https://api.deepseek.com/v1',
-      model: 'deepseek-chat',
-    },
-    openai: {
-      protocol: 'openai',
-      baseURL: 'https://api.openai.com/v1',
-      model: 'gpt-4o-mini',
-    },
-    anthropic: {
-      protocol: 'anthropic',
-      baseURL: 'https://api.anthropic.com/v1',
-      model:
-        localStorage.getItem('linkt_ai_model_anthropic') ||
-        'claude-sonnet-4-20250514',
-    },
-  };
-  const preset = presets[legacyProvider ?? ''];
-  if (!preset) return { ...EMPTY_CONNECTION };
+/**
+ * 旧版本（按供应商分别存 Key）迁移。
+ * 不再依赖 `linkt_current_ai_provider` 一定存在：直接扫描所有旧 Key，
+ * 优先使用上次选择的供应商，否则取第一个有 Key 的供应商。
+ */
+const migrateLegacyConnection = (): AIConnection => {
+  // 收集所有存在旧 Key 的供应商
+  const available: string[] = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key?.startsWith(LEGACY_PREFIX)) continue;
+    const provider = key.slice(LEGACY_PREFIX.length);
+    if (LEGACY_PRESETS[provider] && localStorage.getItem(key)?.trim()) {
+      available.push(provider);
+    }
+  }
+  if (available.length === 0) return { ...EMPTY_CONNECTION };
+
+  // 优先上次选中的供应商，其次按 deepseek / openai / anthropic 的固定顺序
+  const preferred = localStorage.getItem(LEGACY_PROVIDER_KEY);
+  const order = ['deepseek', 'openai', 'anthropic'];
+  const provider =
+    (preferred && available.includes(preferred) ? preferred : null) ??
+    order.find((p) => available.includes(p)) ??
+    available[0];
+
+  const preset = LEGACY_PRESETS[provider];
+  const apiKey = (
+    localStorage.getItem(`${LEGACY_PREFIX}${provider}`) ?? ''
+  ).trim();
+  if (!preset || !apiKey) return { ...EMPTY_CONNECTION };
 
   const migrated: AIConnection = {
     ...preset,
-    model:
-      localStorage.getItem(`linkt_ai_model_${legacyProvider}`) || preset.model,
-    apiKey: legacyKey.trim(),
+    model: localStorage.getItem(`linkt_ai_model_${provider}`) || preset.model,
+    apiKey,
   };
   setConnection(migrated);
   return migrated;

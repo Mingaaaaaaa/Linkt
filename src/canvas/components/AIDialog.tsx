@@ -12,6 +12,7 @@ import {
   describeAIError,
   getConnection,
   isConnectionComplete,
+  missingConnectionFields,
   testConnection,
 } from './ai';
 import { createElementFromAI } from './ai/frame/elementFactory';
@@ -112,12 +113,13 @@ export const AIDialog: React.FC<AIDialogProps> = ({
   const elements = useCanvasStore((state) => state.elements);
 
   // 模型配置是全局设置项，这里只读取状态，配置入口放在标题栏
-  const [configured, setConfigured] = useState(() =>
-    isConnectionComplete(getConnection()),
-  );
+  const [connection, setConnectionState] = useState(() => getConnection());
   useEffect(() => {
-    if (open) setConfigured(isConnectionComplete(getConnection()));
+    if (open) setConnectionState(getConnection());
   }, [open]);
+  const configured = isConnectionComplete(connection);
+  // 缺哪一项，就在提示里写清楚，避免“填了还被说没配置”
+  const missingFields = missingConnectionFields(connection);
 
   // 未配置模型时，提交前先引导去配置
   const [needsSetup, setNeedsSetup] = useState(false);
@@ -445,9 +447,9 @@ export const AIDialog: React.FC<AIDialogProps> = ({
             <>
               <span className="lk-ai-model-name">
                 <span className="lk-ai-model-dot" aria-hidden="true" />
-                {getConnection().model}
+                {connection.model}
                 <span className="lk-chip">
-                  {getConnection().protocol === 'anthropic'
+                  {connection.protocol === 'anthropic'
                     ? 'Anthropic'
                     : 'OpenAI 兼容'}
                 </span>
@@ -462,7 +464,11 @@ export const AIDialog: React.FC<AIDialogProps> = ({
             </>
           ) : (
             <>
-              <span className="lk-ai-model-missing">尚未配置模型</span>
+              <span className="lk-ai-model-missing">
+                {missingFields.length > 0
+                  ? `缺少：${missingFields.join('、')}`
+                  : '尚未配置模型'}
+              </span>
               <button
                 type="button"
                 className="lk-btn lk-btn-primary lk-btn-sm"

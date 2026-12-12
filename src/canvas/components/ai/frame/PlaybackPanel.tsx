@@ -207,18 +207,27 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
                     type="button"
                     className="aif-btn aif-btn-primary"
                     onClick={onPlay}
-                    disabled={isFinished || !plan}
-                    title="播放 (空格)"
+                    disabled={!plan || state.status === 'error'}
+                    title={
+                      state.status === 'completed'
+                        ? '从第一帧重新播放'
+                        : '播放 (空格)'
+                    }
                   >
-                    ▶ 播放
+                    {state.status === 'completed' ? '↻ 重播' : '▶ 播放'}
                   </button>
                 )}
                 <button
                   type="button"
                   className="aif-btn"
                   onClick={onNext}
+                  // 完成后已在最后一帧，没有“下一步”可走；中途暂停时可单步
                   disabled={isFinished || !plan}
-                  title="下一步 (→)"
+                  title={
+                    isFinished
+                      ? '已到最后一帧；拖动上方进度条可回退'
+                      : '执行下一帧（不连续播放）'
+                  }
                 >
                   下一步 ›
                 </button>
