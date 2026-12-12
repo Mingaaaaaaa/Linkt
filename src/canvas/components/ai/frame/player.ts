@@ -182,6 +182,42 @@ export class AIPlanPlayer {
   }
 
   // ---------------------------------------------------------------- 控制
+  /** 计划是否仍在流式接收中 */
+  private streaming = false;
+
+  /**
+   * 标记计划仍在接收。设置期间“步骤用完”会暂停等待，
+   * 而不是提前判定为绘制完成。
+   */
+  setStreaming(value: boolean) {
+    this.streaming = value;
+    if (!value) this.resumeIfWaiting();
+  }
+
+  /** 追加新到达的步骤，并在等待中则继续播放 */
+  extend(plan: AIDrawPlan) {
+    const current = this.plan;
+    if (!current) {
+      this.plan = plan;
+      return;
+    }
+    this.plan = { ...plan, summary: plan.summary || current.summary };
+    this.emit({ total: this.plan.steps.length });
+    this.resumeIfWaiting();
+  }
+
+  /** 仅在“等待更多步骤”导致的暂停时恢复 */
+  private resumeIfWaiting() {
+    if (this.destroyed || !this.plan || this.pending) return;
+    if (this.state.status !== 'paused' || !this.state.awaitingMore) return;
+    if (this.state.currentIndex >= this.plan.steps.length) {
+      if (!this.streaming) this.finish();
+      return;
+    }
+    this.emit({ status: 'playing', awaitingMore: false, error: undefined });
+    this.advance();
+  }
+
   /** 载入新的计划，重置进度（不会动画布） */
   load(plan: AIDrawPlan, host: PlaybackHost) {
     this.abortCurrent();
@@ -483,6 +519,11 @@ export class AIPlanPlayer {
 
     const index = this.state.currentIndex;
     if (index >= this.plan.steps.length) {
+      if (this.streaming) {
+        // 步骤用完了但流还没结束：暂停等待后续步骤
+        this.emit({ status: 'paused', awaitingMore: true, pen: null });
+        return;
+      }
       this.finish();
       return;
     }
@@ -904,6 +945,10 @@ export class AIPlanPlayer {
     });
 
     if (!this.plan || nextIndex >= this.plan.steps.length) {
+      if (this.streaming) {
+        this.emit({ status: 'paused', awaitingMore: true, pen: null });
+        return;
+      }
       this.finish();
       return;
     }

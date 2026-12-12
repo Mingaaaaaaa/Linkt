@@ -10,7 +10,10 @@
     "format": "biome format --write",
     "preview": "rsbuild preview",
     "typecheck": "tsc --noEmit",
-    "test": "tsx tests/frame.test.ts"
+    "test": "vitest run && tsx tests/frame.test.ts",
+    "test:frame": "tsx tests/frame.test.ts",
+    "bench": "node scripts/bench.mjs",
+    "verify": "tsc --noEmit && vitest run && tsx tests/frame.test.ts && rsbuild build"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.120",

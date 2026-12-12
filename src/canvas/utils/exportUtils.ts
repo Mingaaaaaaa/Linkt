@@ -1,6 +1,5 @@
-import rough from 'roughjs';
 import type { RoughSVG } from 'roughjs/bin/svg';
-import { Renderer } from '../Renderer';
+import { loadRough, Renderer } from '../Renderer';
 import type {
   AppState,
   ExcalidrawElement,
@@ -67,40 +66,40 @@ const prepareElementsForExport = (
   };
 };
 
+/**
+ * Bounding box (in scene units) of the elements being exported, expanded by `padding`.
+ * Returns null for an empty selection. Kept as a standalone export so the export
+ * geometry can be property-tested without a canvas.
+ */
+export const exportBounds = (
+  elements: readonly NonDeletedExcalidrawElement[],
+  padding: number,
+): { x: number; y: number; width: number; height: number } | null => {
+  if (elements.length === 0) return null;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const element of elements) {
+    if (element.x < minX) minX = element.x;
+    if (element.y < minY) minY = element.y;
+    if (element.x + element.width > maxX) maxX = element.x + element.width;
+    if (element.y + element.height > maxY) maxY = element.y + element.height;
+  }
+  return {
+    x: minX - padding,
+    y: minY - padding,
+    width: maxX - minX + 2 * padding,
+    height: maxY - minY + 2 * padding,
+  };
+};
+
 // 计算导出图像的区域和尺寸
 const getExportSize = (
   elements: readonly NonDeletedExcalidrawElement[],
   padding: number,
 ): { x: number; y: number; width: number; height: number } => {
-  if (elements.length === 0) {
-    return { x: 0, y: 0, width: 0, height: 0 };
-  }
-
-  // 找出包含所有元素的最小区域
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-
-  elements.forEach((element) => {
-    minX = Math.min(minX, element.x);
-    minY = Math.min(minY, element.y);
-    maxX = Math.max(maxX, element.x + element.width);
-    maxY = Math.max(maxY, element.y + element.height);
-  });
-
-  // 添加内边距
-  minX -= padding;
-  minY -= padding;
-  maxX += padding;
-  maxY += padding;
-
-  return {
-    x: minX,
-    y: minY,
-    width: maxX - minX,
-    height: maxY - minY,
-  };
+  return exportBounds(elements, padding) ?? { x: 0, y: 0, width: 0, height: 0 };
 };
 
 // 公共的渲染函数：准备图像渲染所需画布和SVG
@@ -192,13 +191,9 @@ const prepareRendering = (
       svg.appendChild(background);
     }
 
-    // 为每个元素创建SVG元素
-    const roughSVG = rough.svg(svg);
-
     return {
       svg,
       svgNS,
-      roughSVG,
       exportArea,
       elementsToExport,
       exportAppState,
@@ -410,10 +405,11 @@ export const exportToPNG = async (options: ExportOptions): Promise<void> => {
 export const exportToSVG = async (options: ExportOptions): Promise<void> => {
   try {
     const renderResult = prepareRendering({ ...options, format: 'svg' });
-    const { svg, svgNS, roughSVG, elementsToExport, exportArea, scale } =
-      renderResult;
+    const { svg, svgNS, elementsToExport, exportArea, scale } = renderResult;
 
-    if (!svg || !svgNS || !roughSVG) throw new Error('无法创建SVG');
+    if (!svg || !svgNS) throw new Error('无法创建SVG');
+    // roughjs is loaded on demand (see Renderer.loadRough)
+    const roughSVG = (await loadRough()).svg(svg);
 
     // 渲染SVG元素
     renderSVGElements(
@@ -623,10 +619,11 @@ export const copySelectedToSVG = async (
   let tempSvg = null;
   try {
     const renderResult = prepareRendering({ ...options, format: 'svg' });
-    const { svg, svgNS, roughSVG, elementsToExport, exportArea, scale } =
-      renderResult;
+    const { svg, svgNS, elementsToExport, exportArea, scale } = renderResult;
 
-    if (!svg || !svgNS || !roughSVG) throw new Error('无法创建SVG');
+    if (!svg || !svgNS) throw new Error('无法创建SVG');
+    // roughjs is loaded on demand (see Renderer.loadRough)
+    const roughSVG = (await loadRough()).svg(svg);
     tempSvg = svg;
 
     // 添加到DOM但在屏幕外渲染

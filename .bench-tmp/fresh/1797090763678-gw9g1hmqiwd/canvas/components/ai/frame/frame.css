@@ -1,0 +1,495 @@
+/* AI 逐帧绘图浮动面板 / 笔尖样式：全部使用设计令牌，随主题切换 */
+
+.aif-panel {
+  position: absolute;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  width: min(640px, calc(100vw - 32px));
+  background: var(--lk-surface-raised);
+  backdrop-filter: blur(16px) saturate(1.6);
+  -webkit-backdrop-filter: blur(16px) saturate(1.6);
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-xl);
+  box-shadow: var(--lk-shadow-lg);
+  color: var(--lk-text);
+  z-index: 1200;
+  font-family: var(--lk-font);
+  overflow: hidden;
+}
+
+.aif-panel-collapsed {
+  width: min(360px, calc(100vw - 32px));
+}
+
+.aif-panel-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--lk-border);
+}
+
+.aif-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, var(--lk-accent), #a78bfa);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: -0.3px;
+}
+
+.aif-title {
+  flex: 1;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--lk-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aif-status-pill {
+  padding: 2px 8px;
+  border-radius: var(--lk-radius-pill);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.aif-status-playing {
+  background: var(--lk-accent-soft);
+  color: var(--lk-accent);
+}
+
+.aif-status-paused {
+  background: var(--lk-warning-soft);
+  color: var(--lk-warning);
+}
+
+.aif-status-completed {
+  background: var(--lk-success-soft);
+  color: var(--lk-success);
+}
+
+.aif-status-cancelled,
+.aif-status-idle {
+  background: var(--lk-surface-muted);
+  color: var(--lk-text-secondary);
+}
+
+.aif-status-error {
+  background: var(--lk-danger-soft);
+  color: var(--lk-danger);
+}
+
+.aif-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 14px 12px;
+}
+
+/* 加载中 */
+.aif-thinking {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--lk-text-secondary);
+  font-size: 13px;
+}
+
+.aif-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--lk-border);
+  border-top-color: var(--lk-accent);
+  border-radius: 50%;
+  animation: aif-spin 0.8s linear infinite;
+}
+
+@keyframes aif-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 进度 */
+.aif-progress {
+  position: relative;
+  height: 6px;
+  border-radius: var(--lk-radius-pill);
+  background: var(--lk-surface-muted);
+}
+
+.aif-progress-native {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+  appearance: none;
+}
+
+.aif-progress-fill {
+  height: 100%;
+  border-radius: var(--lk-radius-pill);
+  background: linear-gradient(90deg, var(--lk-accent), #a78bfa);
+  transition: width 0.12s linear;
+}
+
+.aif-progress-segments {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  pointer-events: none;
+}
+
+.aif-progress-segment {
+  flex: 1;
+  border-right: 1px solid var(--lk-surface);
+}
+
+.aif-progress-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--lk-text-muted);
+}
+
+/* 解说 */
+.aif-narration {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 40px;
+}
+
+.aif-action-text {
+  color: var(--lk-accent);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
+}
+
+.aif-narration-text {
+  color: var(--lk-text);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.aif-error {
+  padding: 6px 10px;
+  border-radius: var(--lk-radius-sm);
+  background: var(--lk-danger-soft);
+  color: var(--lk-danger);
+  font-size: 12px;
+}
+
+/* 控制区 */
+.aif-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.aif-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 32px;
+  min-width: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-sm);
+  background: var(--lk-surface);
+  color: var(--lk-text);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background-color var(--lk-duration) var(--lk-ease),
+    border-color var(--lk-duration) var(--lk-ease),
+    transform 80ms var(--lk-ease);
+}
+
+.aif-btn:hover:not([disabled]) {
+  background: var(--lk-surface-muted);
+  border-color: var(--lk-border-strong);
+}
+
+.aif-btn:active:not([disabled]) {
+  transform: scale(0.97);
+}
+
+.aif-btn[disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.aif-btn-primary {
+  padding: 0 14px;
+  border-color: var(--lk-accent);
+  background: var(--lk-accent);
+  color: #fff;
+  font-weight: 600;
+}
+
+.aif-btn-primary:hover:not([disabled]) {
+  border-color: var(--lk-accent-hover);
+  background: var(--lk-accent-hover);
+}
+
+.aif-btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--lk-text-secondary);
+}
+
+.aif-btn-ghost:hover:not([disabled]) {
+  border-color: transparent;
+  background: var(--lk-surface-muted);
+  color: var(--lk-text);
+}
+
+.aif-btn-danger {
+  color: var(--lk-danger);
+}
+
+.aif-btn-danger:hover:not([disabled]) {
+  border-color: var(--lk-border);
+  background: var(--lk-danger-soft);
+}
+
+.aif-spacer {
+  flex: 1;
+}
+
+.aif-speed-wrap {
+  width: 92px;
+  flex: none;
+}
+
+.aif-speed-wrap .lk-select2-trigger {
+  height: 32px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.aif-speed {
+  height: 32px;
+  padding: 0 4px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-sm);
+  background: var(--lk-surface);
+  color: var(--lk-text);
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.aif-step-counter {
+  color: var(--lk-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* 步骤列表 */
+.aif-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 128px;
+  padding-right: 2px;
+  overflow-y: auto;
+}
+
+.aif-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: var(--lk-radius-sm);
+  color: var(--lk-text-muted);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+.aif-step-active {
+  background: var(--lk-accent-soft);
+  color: var(--lk-text);
+}
+
+.aif-step-done {
+  color: var(--lk-text-secondary);
+}
+
+.aif-step-index {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--lk-surface-muted);
+  color: var(--lk-text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.aif-step-done .aif-step-index {
+  background: var(--lk-success-soft);
+  color: var(--lk-success);
+}
+
+.aif-step-active .aif-step-index {
+  background: var(--lk-accent);
+  color: #fff;
+}
+
+.aif-step-text {
+  display: -webkit-box;
+  flex: 1;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.aif-step-kind {
+  flex: none;
+  margin-top: 2px;
+  color: var(--lk-text-muted);
+  font-size: 10px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+
+/* 笔尖覆盖层 */
+.aif-pen-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.aif-pen {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin-top: -9px;
+  margin-left: -9px;
+  border: 2px solid var(--lk-surface);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 1.5px var(--lk-accent),
+    var(--lk-shadow-sm);
+  transition: transform 0.06s linear;
+}
+
+.aif-pen::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.aif-pen-hand {
+  width: 16px;
+  height: 16px;
+  border-color: var(--lk-surface);
+  border-radius: 6px 6px 6px 1px;
+  background: var(--lk-accent);
+}
+
+.aif-pen-hand::after {
+  width: 6px;
+  height: 6px;
+  background: var(--lk-surface);
+}
+
+.aif-pen-label {
+  position: absolute;
+  top: 14px;
+  left: 22px;
+  padding: 2px 7px;
+  border-radius: 6px 6px 6px 0;
+  background: var(--lk-accent);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* 可拖动的进度条：每一格对应一个步骤帧 */
+.aif-scrubber {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 18px;
+  margin: 0 0 2px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.aif-scrubber::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: var(--lk-radius-pill);
+  background: linear-gradient(
+    90deg,
+    var(--lk-accent) 0%,
+    var(--lk-accent) var(--aif-fill, 0%),
+    var(--lk-surface-muted) var(--aif-fill, 0%),
+    var(--lk-surface-muted) 100%
+  );
+}
+
+.aif-scrubber::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -4px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--lk-accent);
+  box-shadow: var(--lk-shadow-sm);
+  cursor: grab;
+}
+
+.aif-scrubber:active::-webkit-slider-thumb {
+  cursor: grabbing;
+  transform: scale(1.15);
+}
+
+.aif-scrubber::-moz-range-track {
+  height: 6px;
+  border-radius: var(--lk-radius-pill);
+  background: var(--lk-surface-muted);
+}
+
+.aif-scrubber::-moz-range-progress {
+  height: 6px;
+  border-radius: var(--lk-radius-pill);
+  background: var(--lk-accent);
+}
+
+.aif-scrubber::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--lk-accent);
+  box-shadow: var(--lk-shadow-sm);
+  cursor: grab;
+}

@@ -136,4 +136,6 @@ export interface PlaybackState {
   error?: string;
   /** 当前笔尖 / 抓手位置 */
   pen: PenState | null;
+  /** 计划仍在流式接收中，用完了已到达的步骤在等后续 */
+  awaitingMore?: boolean;
 }

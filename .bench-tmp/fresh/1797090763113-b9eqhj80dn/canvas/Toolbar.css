@@ -1,0 +1,127 @@
+/* 悬浮工具栏：三段式布局（左 / 中 / 右），移动端自动换行 */
+
+.lk-toolbar {
+  position: fixed;
+  top: 14px;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.lk-toolbar > * {
+  pointer-events: auto;
+}
+
+.lk-toolbar-left {
+  left: 16px;
+}
+
+.lk-toolbar-center {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.lk-toolbar-right {
+  right: 16px;
+}
+
+.lk-toolbar-pill {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 5px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-lg);
+  background: var(--lk-surface-raised);
+  backdrop-filter: blur(16px) saturate(1.6);
+  -webkit-backdrop-filter: blur(16px) saturate(1.6);
+  box-shadow: var(--lk-shadow);
+}
+
+.lk-tool-cluster {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.lk-toolbar-divider {
+  width: 1px;
+  height: 20px;
+  margin: 0 5px;
+  background: var(--lk-border);
+}
+
+/* AI 按钮：品牌色强调 */
+.lk-icon-btn-ai {
+  color: var(--lk-accent);
+}
+
+.lk-icon-btn-ai:hover:not(:disabled) {
+  background: var(--lk-accent-soft);
+  color: var(--lk-accent-hover);
+}
+
+@media (max-width: 900px) {
+  .lk-toolbar-center .lk-toolbar-pill {
+    max-width: calc(100vw - 200px);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .lk-toolbar-center .lk-toolbar-pill::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+.lk-undo-redo {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* 协同按钮的“已连接”态 */
+.lk-btn-collab-live {
+  border-color: transparent;
+  background: var(--lk-success-soft);
+  color: var(--lk-success);
+}
+
+.lk-btn-collab-live:hover:not(:disabled) {
+  background: var(--lk-success-soft);
+  border-color: transparent;
+  filter: brightness(0.97);
+}
+
+.lk-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 3px var(--lk-success-soft);
+  animation: lk-pulse 2s var(--lk-ease) infinite;
+}
+
+.lk-collab-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--lk-radius-pill);
+  background: var(--lk-success);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+
+@keyframes lk-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 3px var(--lk-success-soft);
+  }
+  50% {
+    box-shadow: 0 0 0 5px transparent;
+  }
+}

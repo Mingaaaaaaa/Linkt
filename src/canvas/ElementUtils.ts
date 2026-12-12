@@ -116,7 +116,8 @@ export const createFreeDraw = (
     lastModified: Date.now(),
     backgroundColor: '#ffffff',
     fillStyle: 'solid',
-    opacity: 1,
+    // 透明度使用 0..100 的百分制，与其它元素保持一致
+    opacity: 100,
   };
 };
 

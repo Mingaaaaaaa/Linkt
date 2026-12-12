@@ -15,7 +15,7 @@ import {
   testConnection,
 } from './ai';
 import { createElementFromAI } from './ai/frame/elementFactory';
-import { getGenerateText } from './ai/generate';
+import { getStreamText } from './ai/generate';
 import type { AIDrawElement } from './ai/types';
 import { PreviewCanvas } from './PreviewCanvas';
 import { SYSTEM_PROMPT } from './prompt';
@@ -45,11 +45,13 @@ const aiService = async (
       throw new Error('AI 配置不完整，请先填写 API 地址、Key 和模型名');
     }
 
-    const generateText = await getGenerateText();
-    const { text } = await generateText({
+    // 一次性插入模式同样走流式，避免长时间无反馈
+    const streamText = await getStreamText();
+    const stream = streamText({
       model,
       prompt: `${SYSTEM_PROMPT}\n\n用户需输入：${prompt}`,
     });
+    const text = await stream.text;
 
     const result = JSON.parse(text) as {
       summary?: unknown;

@@ -1,0 +1,356 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCanvasStore } from '../../../../store';
+import type { ExcalidrawElement } from '../../../types';
+import { generateDrawPlan } from './aiService';
+import { normalizePlan } from './normalize';
+import { markVisible } from './elementFactory';
+import { AIPlanPlayer } from './player';
+import type {
+  AIDrawPlan,
+  BroadcastOp,
+  PenState,
+  PlaybackHost,
+  PlaybackState,
+} from './types';
+
+export interface CollaborationBridge {
+  isConnected: () => boolean;
+  addElement: (element: ExcalidrawElement) => void;
+  updateElement: (id: string, updates: Partial<ExcalidrawElement>) => void;
+  deleteElement: (id: string) => void;
+}
+
+export interface UseFramePlaybackOptions {
+  /** 协同服务桥接：存在时 AI 的每一步都会同步给协作伙伴 */
+  collaboration?: CollaborationBridge | null;
+}
+
+const INITIAL_STATE: PlaybackState = {
+  status: 'idle',
+  currentIndex: 0,
+  total: 0,
+  activeIndex: -1,
+  progress: 0,
+  speed: 1,
+  narration: '',
+  actionText: '',
+  pen: null,
+};
+
+/**
+ * 把 AIPlanPlayer 接到 zustand store / 历史记录 / 协同服务上。
+ */
+export const useFramePlayback = ({
+  collaboration,
+}: UseFramePlaybackOptions = {}) => {
+  const playerRef = useRef<AIPlanPlayer | null>(null);
+  const [state, setState] = useState<PlaybackState>(INITIAL_STATE);
+  const [plan, setPlan] = useState<AIDrawPlan | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pen, setPen] = useState<PenState | null>(null);
+
+  const collaborationRef = useRef(collaboration);
+  collaborationRef.current = collaboration;
+
+  if (!playerRef.current) {
+    playerRef.current = new AIPlanPlayer();
+  }
+
+  // 播放器实例在整个组件生命周期内保持不变
+  const getPlayer = useCallback(() => {
+    if (!playerRef.current) playerRef.current = new AIPlanPlayer();
+    return playerRef.current;
+  }, []);
+
+  // 订阅播放器状态。pen 单独存放，避免每帧都重渲染整个面板树。
+  useEffect(() => {
+    const player = getPlayer();
+    let lastPen: PenState | null = null;
+    const unsubscribe = player.subscribe((next, currentPlan) => {
+      const { pen: nextPen, ...rest } = next;
+      // 笔尖仅在移动超过 1px 时更新，降低 React 更新频率
+      if (
+        (nextPen && !lastPen) ||
+        (!nextPen && lastPen) ||
+        (nextPen &&
+          lastPen &&
+          (Math.abs(nextPen.x - lastPen.x) > 1 ||
+            Math.abs(nextPen.y - lastPen.y) > 1 ||
+            nextPen.kind !== lastPen.kind))
+      ) {
+        lastPen = nextPen;
+        setPen(nextPen);
+      }
+      setState((prev) => {
+        // 浅比较，避免重复渲染
+        const keys = Object.keys(rest) as (keyof typeof rest)[];
+        if (keys.every((key) => prev[key] === rest[key])) return prev;
+        return { ...prev, ...rest };
+      });
+      setPlan(currentPlan);
+    });
+    return unsubscribe;
+  }, [getPlayer]);
+
+  useEffect(() => {
+    const player = getPlayer();
+    return () => {
+      player.destroy();
+      playerRef.current = null;
+    };
+  }, [getPlayer]);
+
+  /** 本次播放是否已经打开过历史批次 */
+  const batchOpenRef = useRef(false);
+
+  const host = useMemo<PlaybackHost>(() => {
+    const store = () => useCanvasStore.getState();
+    return {
+      addElement: (element) => store().addElementQuiet(element),
+      updateElement: (id, updates) => store().updateElementQuiet(id, updates),
+      deleteElement: (id) => store().deleteElementQuiet(id),
+      getElement: (id) => store().scene.getElementById(id),
+      broadcast: (op: BroadcastOp) => {
+        const service = collaborationRef.current;
+        if (!service?.isConnected()) return;
+        if (op.type === 'add') service.addElement(op.element);
+        else if (op.type === 'update') service.updateElement(op.id, op.updates);
+        else service.deleteElement(op.id);
+      },
+      setFocus: (id) => {
+        // 高亮 AI 正在绘制的对象，帮助用户建立“是谁在画”的感知
+        store().setSelectedElementIds(id ? { [id]: true } : {});
+      },
+    };
+  }, []);
+
+  const openBatch = useCallback(() => {
+    if (batchOpenRef.current) return;
+    useCanvasStore.getState().beginHistoryBatch();
+    batchOpenRef.current = true;
+  }, []);
+
+  const closeBatch = useCallback(() => {
+    if (!batchOpenRef.current) return;
+    // 结束前确保没有被隐藏的元素残留在数据里
+    const store = useCanvasStore.getState();
+    for (const element of store.elements) {
+      if (
+        (element as ExcalidrawElement & { __aiHidden?: boolean }).__aiHidden
+      ) {
+        markVisible(element);
+      }
+    }
+    store.endHistoryBatch();
+    batchOpenRef.current = false;
+  }, []);
+
+  /** 生成绘制计划并开始播放 */
+  const start = useCallback(
+    async (prompt: string) => {
+      const player = getPlayer();
+      setError(null);
+      setIsLoading(true);
+      // 上一次任务若还在播放，先停止并保留其已完成部分
+      if (
+        player.getState().status === 'playing' ||
+        player.getState().status === 'paused'
+      ) {
+        player.cancel();
+        closeBatch();
+      }
+      try {
+        const elements = useCanvasStore.getState().elements;
+
+        /**
+         * 增量播放：计划还在流式返回，前几步已经画出来了。
+         * 每当一个“完整前缀”能被规范化成更长的计划，就交给播放器，
+         * 这样用户在第一个步骤到达时就能看到笔触，而不用等整包响应。
+         */
+        let latest: AIDrawPlan | null = null;
+        let lastDelivered = 0;
+        let started = false;
+        let planSummary: string | null = null;
+
+        const absorb = (rawSteps: unknown[]) => {
+          let candidate: AIDrawPlan;
+          try {
+            candidate = normalizePlan({
+              summary: planSummary ?? 'AI 绘制方案',
+              steps: rawSteps,
+            });
+          } catch {
+            return; // 还不是可用的前缀
+          }
+          if (candidate.steps.length <= lastDelivered) return;
+          latest = candidate;
+          lastDelivered = candidate.steps.length;
+          setPlan(candidate);
+          if (started && player.getState().status !== 'idle') {
+            player.extend(candidate);
+            return;
+          }
+          if (!started) {
+            openBatch();
+            player.load(candidate, host);
+            player.play();
+            started = true;
+          }
+        };
+
+        const rawSteps: unknown[] = [];
+        player.setStreaming(true);
+        let finalPlan: AIDrawPlan;
+        try {
+          finalPlan = await generateDrawPlan({
+            prompt,
+            elements,
+            onSummary: (summary) => {
+              planSummary = summary;
+            },
+            onStep: (step) => {
+              rawSteps.push(step);
+              absorb(rawSteps);
+            },
+          });
+        } finally {
+          player.setStreaming(false);
+        }
+
+        // 兜底：流式没能驱动播放（例如解析器一个都没送出）时按完整计划播放
+        if (!started) {
+          setPlan(finalPlan);
+          openBatch();
+          player.load(finalPlan, host);
+          player.play();
+        } else {
+          setPlan(finalPlan);
+          player.extend(finalPlan);
+        }
+        void latest;
+      } catch (err) {
+        console.error('生成 AI 绘制计划失败:', err);
+        const message =
+          err instanceof Error ? err.message : 'AI 服务暂时不可用，请稍后再试';
+        setError(message);
+        // 清理可能已经打开的空历史批次
+        if (batchOpenRef.current) {
+          useCanvasStore.getState().endHistoryBatch();
+          batchOpenRef.current = false;
+        }
+        player.load({ summary: message, steps: [] }, host);
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [host, openBatch, closeBatch, getPlayer],
+  );
+
+  const play = useCallback(() => {
+    const player = getPlayer();
+    if (player.getState().status === 'completed') return;
+    if (player.getState().status === 'error') return;
+    openBatch();
+    player.play();
+  }, [openBatch, getPlayer]);
+
+  const pause = useCallback(() => getPlayer().pause(), [getPlayer]);
+
+  const next = useCallback(() => {
+    const player = getPlayer();
+    if (player.getState().status === 'completed') return;
+    openBatch();
+    player.next();
+  }, [openBatch, getPlayer]);
+
+  /** 拖动进度条：跳到指定帧（可直接前后调整） */
+  const seek = useCallback(
+    (index: number) => {
+      const player = getPlayer();
+      if (player.getState().status === 'completed') {
+        // 播放完成后仍允许回退查看
+      }
+      player.seekTo(index);
+    },
+    [getPlayer],
+  );
+
+  const setSpeed = useCallback(
+    (speed: number) => getPlayer().setSpeed(speed),
+    [getPlayer],
+  );
+
+  /** 停止播放：保留已完成步骤，并关闭历史上的批次 */
+  const cancel = useCallback(() => {
+    getPlayer().cancel();
+    closeBatch();
+  }, [closeBatch, getPlayer]);
+
+  /** 撤销本次 AI 绘制的全部结果 */
+  const rollback = useCallback(() => {
+    const player = getPlayer();
+    // 先关闭批次，否则回滚操作不会进入历史
+    const batchOpen = batchOpenRef.current;
+    if (batchOpen) {
+      useCanvasStore.getState().endHistoryBatch();
+      batchOpenRef.current = false;
+    }
+    player.rollback();
+    setPlan(null);
+  }, [getPlayer]);
+
+  /** 保留结果 */
+  const commit = useCallback(() => {
+    getPlayer().commit();
+    closeBatch();
+    setPlan(null);
+  }, [closeBatch, getPlayer]);
+
+  /** 关闭面板：若仍在播放则停止并保留结果 */
+  const close = useCallback(() => {
+    const player = getPlayer();
+    const status = player.getState().status;
+    if (status === 'playing' || status === 'paused') {
+      player.cancel();
+    }
+    player.commit();
+    closeBatch();
+    setPlan(null);
+  }, [closeBatch, getPlayer]);
+
+  const canRollback = useCallback(() => getPlayer().canRollback(), [getPlayer]);
+
+  // ⌘Z / Ctrl+Z 的版本号：播放中撤销视为“撤销这次 AI 绘制”
+  const aiEpoch = useMemo(
+    () => `${state.status}:${state.currentIndex}`,
+    [state.status, state.currentIndex],
+  );
+
+  return {
+    player: getPlayer(),
+    plan,
+    state,
+    pen,
+    isLoading,
+    error,
+    start,
+    play,
+    pause,
+    next,
+    seek,
+    setSpeed,
+    cancel,
+    rollback,
+    commit,
+    close,
+    canRollback,
+    aiEpoch,
+    /** 是否有正在进行的 AI 绘制会话 */
+    hasSession: !!plan || isLoading,
+    batchOpen: () => batchOpenRef.current,
+    closeBatch,
+  };
+};
+
+export type FramePlaybackController = ReturnType<typeof useFramePlayback>;

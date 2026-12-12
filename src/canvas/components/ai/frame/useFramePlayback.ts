@@ -3,6 +3,7 @@ import { useCanvasStore } from '../../../../store';
 import type { ExcalidrawElement } from '../../../types';
 import { generateDrawPlan } from './aiService';
 import { markVisible } from './elementFactory';
+import { normalizePlan } from './normalize';
 import { AIPlanPlayer } from './player';
 import type {
   AIDrawPlan,
@@ -161,11 +162,73 @@ export const useFramePlayback = ({
       }
       try {
         const elements = useCanvasStore.getState().elements;
-        const nextPlan = await generateDrawPlan({ prompt, elements });
-        setPlan(nextPlan);
-        player.load(nextPlan, host);
-        openBatch();
-        player.play();
+
+        /**
+         * 增量播放：计划还在流式返回，前几步已经画出来了。
+         * 每当一个“完整前缀”能被规范化成更长的计划，就交给播放器，
+         * 这样用户在第一个步骤到达时就能看到笔触，而不用等整包响应。
+         */
+        let latest: AIDrawPlan | null = null;
+        let lastDelivered = 0;
+        let started = false;
+        let planSummary: string | null = null;
+
+        const absorb = (rawSteps: unknown[]) => {
+          let candidate: AIDrawPlan;
+          try {
+            candidate = normalizePlan({
+              summary: planSummary ?? 'AI 绘制方案',
+              steps: rawSteps,
+            });
+          } catch {
+            return; // 还不是可用的前缀
+          }
+          if (candidate.steps.length <= lastDelivered) return;
+          latest = candidate;
+          lastDelivered = candidate.steps.length;
+          setPlan(candidate);
+          if (started && player.getState().status !== 'idle') {
+            player.extend(candidate);
+            return;
+          }
+          if (!started) {
+            openBatch();
+            player.load(candidate, host);
+            player.play();
+            started = true;
+          }
+        };
+
+        const rawSteps: unknown[] = [];
+        player.setStreaming(true);
+        let finalPlan: AIDrawPlan;
+        try {
+          finalPlan = await generateDrawPlan({
+            prompt,
+            elements,
+            onSummary: (summary) => {
+              planSummary = summary;
+            },
+            onStep: (step) => {
+              rawSteps.push(step);
+              absorb(rawSteps);
+            },
+          });
+        } finally {
+          player.setStreaming(false);
+        }
+
+        // 兜底：流式没能驱动播放（例如解析器一个都没送出）时按完整计划播放
+        if (!started) {
+          setPlan(finalPlan);
+          openBatch();
+          player.load(finalPlan, host);
+          player.play();
+        } else {
+          setPlan(finalPlan);
+          player.extend(finalPlan);
+        }
+        void latest;
       } catch (err) {
         console.error('生成 AI 绘制计划失败:', err);
         const message =

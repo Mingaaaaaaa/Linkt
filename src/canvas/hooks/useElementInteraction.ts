@@ -7,183 +7,182 @@ import type {
   SelectionBox,
 } from '../types/interactionTypes';
 
+/**
+ * Geometry used while dragging and resizing. Pure functions so the exact formulas can
+ * be property-tested; the hook below only holds interaction state.
+ */
+
+/** New geometry for a resize drag. Returns null when the element does not exist. */
+export const computeResize = (
+  info: ResizeInfo,
+  sceneX: number,
+  sceneY: number,
+): { x: number; y: number; width: number; height: number } => {
+  const { element, handle, originalElement, originalMouseX, originalMouseY } =
+    info;
+  const deltaX = sceneX - originalMouseX;
+  const deltaY = sceneY - originalMouseY;
+  const MIN = 10;
+  let newX = element.x;
+  let newY = element.y;
+  let newWidth = element.width;
+  let newHeight = element.height;
+
+  if (element.type === 'line' || element.type === 'arrow') {
+    if (handle === ResizeHandle.Start) {
+      newX = originalElement.x + deltaX;
+      newY = originalElement.y + deltaY;
+      newWidth = originalElement.width - deltaX;
+      newHeight = originalElement.height - deltaY;
+    } else if (handle === ResizeHandle.End) {
+      newWidth = originalElement.width + deltaX;
+      newHeight = originalElement.height + deltaY;
+    }
+  } else {
+    switch (handle) {
+      case ResizeHandle.TopLeft:
+        newX = originalElement.x + deltaX;
+        newY = originalElement.y + deltaY;
+        newWidth = originalElement.width - deltaX;
+        newHeight = originalElement.height - deltaY;
+        break;
+      case ResizeHandle.TopRight:
+        newY = originalElement.y + deltaY;
+        newWidth = originalElement.width + deltaX;
+        newHeight = originalElement.height - deltaY;
+        break;
+      case ResizeHandle.BottomLeft:
+        newX = originalElement.x + deltaX;
+        newWidth = originalElement.width - deltaX;
+        newHeight = originalElement.height + deltaY;
+        break;
+      case ResizeHandle.BottomRight:
+        newWidth = originalElement.width + deltaX;
+        newHeight = originalElement.height + deltaY;
+        break;
+      default:
+        break;
+    }
+  }
+
+  // 确保宽度和高度不为负。被拖动的边钉在原来的对边上，所以拖过自身时元素只会
+  // 停在最小尺寸，不会跳走（原始实现把 x 钉在固定位置，元素会跳动）。
+  if (newWidth < MIN) {
+    newWidth = MIN;
+    if (
+      handle === ResizeHandle.TopLeft ||
+      handle === ResizeHandle.BottomLeft ||
+      handle === ResizeHandle.Start
+    ) {
+      newX = originalElement.x + originalElement.width - MIN;
+    } else if (
+      handle === ResizeHandle.TopRight ||
+      handle === ResizeHandle.BottomRight ||
+      handle === ResizeHandle.End
+    ) {
+      newX = originalElement.x;
+    }
+  }
+  if (newHeight < MIN) {
+    newHeight = MIN;
+    if (
+      handle === ResizeHandle.TopLeft ||
+      handle === ResizeHandle.TopRight ||
+      handle === ResizeHandle.Start
+    ) {
+      newY = originalElement.y + originalElement.height - MIN;
+    } else if (
+      handle === ResizeHandle.BottomLeft ||
+      handle === ResizeHandle.BottomRight ||
+      handle === ResizeHandle.End
+    ) {
+      newY = originalElement.y;
+    }
+  }
+  return { x: newX, y: newY, width: newWidth, height: newHeight };
+};
+
+/** Normalised selection rectangle from an anchor point and the current pointer. */
+export const computeSelectionBox = (
+  box: SelectionBox,
+  sceneX: number,
+  sceneY: number,
+): SelectionBox => {
+  const width = sceneX - box.startX;
+  const height = sceneY - box.startY;
+  return {
+    ...box,
+    x: width < 0 ? box.startX + width : box.startX,
+    y: height < 0 ? box.startY + height : box.startY,
+    width: Math.abs(width),
+    height: Math.abs(height),
+  };
+};
+
 export const useElementInteraction = (
+  updateElements: (
+    updates: Array<{
+      id: string;
+      changes: Partial<NonDeletedExcalidrawElement>;
+    }>,
+  ) => void,
   updateElement: (
     id: string,
     props: Partial<NonDeletedExcalidrawElement>,
   ) => void,
   deleteElement: (id: string) => void,
   getNonDeletedElements: () => readonly NonDeletedExcalidrawElement[],
-  forceRender: () => void,
+  getElementAt: (
+    x: number,
+    y: number,
+  ) => NonDeletedExcalidrawElement | undefined,
+  render: () => void,
 ) => {
-  // 拖动状态
   const [dragInfo, setDragInfo] = useState<DragInfo | null>(null);
-
-  // 调整大小状态
   const [resizeInfo, setResizeInfo] = useState<ResizeInfo | null>(null);
-
-  // 选择框状态
   const [selectionBox, setSelectionBox] = useState<SelectionBox | null>(null);
 
-  // 处理橡皮擦工具
+  // 处理橡皮擦工具：删除指针下最上层的元素
   const handleEraserMouseDown = (sceneCoords: PointerCoords) => {
-    const elements = getNonDeletedElements();
-
-    // 检查是否点击了元素，从后往前检查（后添加的元素在上层）
-    for (let i = elements.length - 1; i >= 0; i--) {
-      const element = elements[i];
-      if (
-        sceneCoords.x >= element.x &&
-        sceneCoords.x <= element.x + element.width &&
-        sceneCoords.y >= element.y &&
-        sceneCoords.y <= element.y + element.height
-      ) {
-        deleteElement(element.id);
-        break;
-      }
-    }
+    const hit = getElementAt(sceneCoords.x, sceneCoords.y);
+    if (hit) deleteElement(hit.id);
   };
 
-  // 处理拖动元素
-  const handleElementDrag = (
-    sceneCoords: PointerCoords,
-    currentDragInfo: DragInfo,
-  ) => {
-    if (!currentDragInfo) return;
-
-    const deltaX = sceneCoords.x - currentDragInfo.startX;
-    const deltaY = sceneCoords.y - currentDragInfo.startY;
-
-    // 移动所有选中的元素
-    currentDragInfo.elementIds.forEach((id, index) => {
-      const originalElement = currentDragInfo.originalElements[index];
-      updateElement(id, {
-        x: originalElement.x + deltaX,
-        y: originalElement.y + deltaY,
-      });
-    });
-
-    // 手动触发渲染，确保立即更新
-    forceRender();
+  const handleElementDrag = (sceneCoords: PointerCoords, info: DragInfo) => {
+    if (!info) return;
+    const deltaX = sceneCoords.x - info.startX;
+    const deltaY = sceneCoords.y - info.startY;
+    // One store publish for the whole selection, then one frame.
+    updateElements(
+      info.elementIds.map((id, i) => ({
+        id,
+        changes: {
+          x: info.originalElements[i].x + deltaX,
+          y: info.originalElements[i].y + deltaY,
+        },
+      })),
+    );
+    render();
   };
 
-  // 处理调整元素大小
   const handleElementResize = (
     sceneCoords: PointerCoords,
-    currentResizeInfo: ResizeInfo,
+    info: ResizeInfo,
   ) => {
-    if (!currentResizeInfo) return;
-
-    const { element, handle, originalElement, originalMouseX, originalMouseY } =
-      currentResizeInfo;
-
-    // 计算鼠标移动的距离
-    const deltaX = sceneCoords.x - originalMouseX;
-    const deltaY = sceneCoords.y - originalMouseY;
-
-    // 根据拉伸点计算新的位置和尺寸
-    let newX = element.x;
-    let newY = element.y;
-    let newWidth = element.width;
-    let newHeight = element.height;
-
-    if (element.type === 'line' || element.type === 'arrow') {
-      if (handle === ResizeHandle.Start) {
-        newX = originalElement.x + deltaX;
-        newY = originalElement.y + deltaY;
-        newWidth = originalElement.width - deltaX;
-        newHeight = originalElement.height - deltaY;
-      } else if (handle === ResizeHandle.End) {
-        newWidth = originalElement.width + deltaX;
-        newHeight = originalElement.height + deltaY;
-      }
-    } else {
-      switch (handle) {
-        case ResizeHandle.TopLeft:
-          newX = originalElement.x + deltaX;
-          newY = originalElement.y + deltaY;
-          newWidth = originalElement.width - deltaX;
-          newHeight = originalElement.height - deltaY;
-          break;
-        case ResizeHandle.TopRight:
-          newY = originalElement.y + deltaY;
-          newWidth = originalElement.width + deltaX;
-          newHeight = originalElement.height - deltaY;
-          break;
-        case ResizeHandle.BottomRight:
-          newWidth = originalElement.width + deltaX;
-          newHeight = originalElement.height + deltaY;
-          break;
-        case ResizeHandle.BottomLeft:
-          newX = originalElement.x + deltaX;
-          newWidth = originalElement.width - deltaX;
-          newHeight = originalElement.height + deltaY;
-          break;
-      }
-    }
-
-    // 确保宽度和高度不为负
-    if (newWidth < 10) {
-      newWidth = 10;
-      newX =
-        handle === ResizeHandle.TopLeft ||
-        handle === ResizeHandle.BottomLeft ||
-        handle === ResizeHandle.Start
-          ? originalElement.x + originalElement.width - 10
-          : originalElement.x;
-    }
-
-    if (newHeight < 10) {
-      newHeight = 10;
-      newY =
-        handle === ResizeHandle.TopLeft ||
-        handle === ResizeHandle.TopRight ||
-        handle === ResizeHandle.Start
-          ? originalElement.y + originalElement.height - 10
-          : originalElement.y;
-    }
-
-    // 更新元素
-    updateElement(element.id, {
-      x: newX,
-      y: newY,
-      width: newWidth,
-      height: newHeight,
-    });
-
-    // 手动触发渲染，确保立即更新
-    forceRender();
+    if (!info) return;
+    updateElement(
+      info.element.id,
+      computeResize(info, sceneCoords.x, sceneCoords.y),
+    );
+    render();
   };
 
-  // 更新选择框
   const updateSelectionBox = (
     sceneCoords: PointerCoords,
-    currentSelectionBox: SelectionBox,
+    box: SelectionBox,
   ) => {
-    if (!currentSelectionBox) return;
-
-    const newWidth = sceneCoords.x - currentSelectionBox.startX;
-    const newHeight = sceneCoords.y - currentSelectionBox.startY;
-
-    // 计算选择框的位置和大小，支持向任意方向拖拽
-    let newX = currentSelectionBox.startX;
-    let newY = currentSelectionBox.startY;
-
-    if (newWidth < 0) {
-      newX = currentSelectionBox.startX + newWidth;
-    }
-
-    if (newHeight < 0) {
-      newY = currentSelectionBox.startY + newHeight;
-    }
-
-    setSelectionBox({
-      ...currentSelectionBox,
-      x: newX,
-      y: newY,
-      width: Math.abs(newWidth),
-      height: Math.abs(newHeight),
-    });
+    if (!box) return;
+    setSelectionBox(computeSelectionBox(box, sceneCoords.x, sceneCoords.y));
   };
 
   return {
@@ -197,5 +196,6 @@ export const useElementInteraction = (
     handleElementDrag,
     handleElementResize,
     updateSelectionBox,
+    getNonDeletedElements,
   };
 };

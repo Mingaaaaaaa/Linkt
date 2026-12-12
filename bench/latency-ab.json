@@ -1,0 +1,14 @@
+{
+  "original": {
+    "createSyncMs": 32.77,
+    "drag20MovesSyncMs": 13.47,
+    "dragEndSyncMs": 4.97,
+    "undoSyncMs": 13.13
+  },
+  "optimized": {
+    "createSyncMs": 20.03,
+    "drag20MovesSyncMs": 6.43,
+    "dragEndSyncMs": 5.93,
+    "undoSyncMs": 5.9
+  }
+}

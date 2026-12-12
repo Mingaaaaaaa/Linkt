@@ -364,6 +364,40 @@ export const Canvas: React.FC<CanvasProps> = ({
     [updateElement, collaborationSession],
   );
 
+  /**
+   * 批量更新多个元素（拖拽多选时每次移动都会调用）。
+   * 本地只产生一个历史点，并把变化同步给协作者。
+   */
+  /** 命中测试：交给 Scene 的空间索引（O(1) 而非遍历全部元素），已删除元素不参与命中 */
+  const getElementAt = useCallback((x: number, y: number) => {
+    const hit = useCanvasStore.getState().scene.getElementAtPosition(x, y);
+    return hit && !hit.isDeleted
+      ? (hit as NonDeletedExcalidrawElement)
+      : undefined;
+  }, []);
+
+  const handleUpdateElementsWithCollaboration = useCallback(
+    (
+      updates: Array<{ id: string; changes: Partial<ExcalidrawElement> }>,
+      source: 'local' | 'remote' = UPDATE_SOURCE.LOCAL,
+    ) => {
+      if (updates.length === 0) return;
+      const store = useCanvasStore.getState();
+
+      if (source === UPDATE_SOURCE.LOCAL) {
+        store.updateElements(updates);
+        if (collaborationSession?.isConnected) {
+          for (const { id, changes } of updates) {
+            collaborationService.updateElement(id, changes);
+          }
+        }
+      } else {
+        store.updateElements(updates);
+      }
+    },
+    [collaborationSession],
+  );
+
   const handleDeleteElementWithCollaboration = useCallback(
     (elementId: string, source = UPDATE_SOURCE.LOCAL) => {
       // 只有本地操作才需要记录历史和发送到服务器
@@ -415,9 +449,11 @@ export const Canvas: React.FC<CanvasProps> = ({
     handleElementResize,
     updateSelectionBox,
   } = useElementInteraction(
+    handleUpdateElementsWithCollaboration,
     handleUpdateElementWithCollaboration,
     handleDeleteElementWithCollaboration,
     getNonDeletedElements,
+    getElementAt,
     forceRender,
   );
 
@@ -1142,7 +1178,7 @@ export const Canvas: React.FC<CanvasProps> = ({
       useCanvasStore.getState().updateElementQuiet(created.elementId, defaults);
     }
 
-    setCurrentTool('selection');
+    // 保持当前工具，方便连续绘制（与常见白板一致）；按 Esc 或 V 可回到选择工具
     setSelectedElementIds({ [created.elementId]: true });
   };
 
@@ -1158,6 +1194,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     );
     handleAddElementWithCollaboration(element);
     setSelectedElementIds({ [element.id]: true });
+    // 文本属于一次性操作，输入完回到选择工具
     setCurrentTool('selection');
     // 等元素进入 store 后再打开编辑器
     requestAnimationFrame(() =>

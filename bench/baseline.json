@@ -1,0 +1,248 @@
+[
+  {
+    "name": "scene build/index",
+    "size": 500,
+    "ms": 0.0065,
+    "label": "baseline"
+  },
+  {
+    "name": "hit-test (real Scene)",
+    "size": 500,
+    "ms": 1.3041,
+    "label": "baseline",
+    "points": 3500
+  },
+  {
+    "name": "scene build/index",
+    "size": 2000,
+    "ms": 0.0165,
+    "label": "baseline"
+  },
+  {
+    "name": "hit-test (real Scene)",
+    "size": 2000,
+    "ms": 18.7931,
+    "label": "baseline",
+    "points": 8000
+  },
+  {
+    "name": "scene build/index",
+    "size": 5000,
+    "ms": 0.0369,
+    "label": "baseline"
+  },
+  {
+    "name": "hit-test (real Scene)",
+    "size": 5000,
+    "ms": 97.8838,
+    "label": "baseline",
+    "points": 17000
+  },
+  {
+    "name": "bbox (forEach+Math.min)",
+    "size": 500,
+    "ms": 0.0056,
+    "label": "baseline"
+  },
+  {
+    "name": "bbox (forEach+Math.min)",
+    "size": 2000,
+    "ms": 0.0167,
+    "label": "baseline"
+  },
+  {
+    "name": "bbox (forEach+Math.min)",
+    "size": 5000,
+    "ms": 0.0493,
+    "label": "baseline"
+  },
+  {
+    "name": "roughen (every frame)",
+    "size": 155,
+    "ms": 4.2704,
+    "label": "baseline",
+    "shapes": 155
+  },
+  {
+    "name": "roughen (cached frame)",
+    "size": 155,
+    "ms": 0.0001,
+    "label": "baseline",
+    "shapes": 155
+  },
+  {
+    "name": "roughen (every frame)",
+    "size": 675,
+    "ms": 17.7533,
+    "label": "baseline",
+    "shapes": 675
+  },
+  {
+    "name": "roughen (cached frame)",
+    "size": 675,
+    "ms": 0.0004,
+    "label": "baseline",
+    "shapes": 675
+  },
+  {
+    "name": "roughen (every frame)",
+    "size": 1716,
+    "ms": 44.0745,
+    "label": "baseline",
+    "shapes": 1716
+  },
+  {
+    "name": "roughen (cached frame)",
+    "size": 1716,
+    "ms": 0.0011,
+    "label": "baseline",
+    "shapes": 1716
+  },
+  {
+    "name": "history push (JSON clone)",
+    "size": 500,
+    "ms": 2.2891,
+    "label": "baseline"
+  },
+  {
+    "name": "history push (structured)",
+    "size": 500,
+    "ms": 1.1815,
+    "label": "baseline"
+  },
+  {
+    "name": "history push (JSON clone)",
+    "size": 2000,
+    "ms": 8.5029,
+    "label": "baseline"
+  },
+  {
+    "name": "history push (structured)",
+    "size": 2000,
+    "ms": 4.7317,
+    "label": "baseline"
+  },
+  {
+    "name": "history push (JSON clone)",
+    "size": 5000,
+    "ms": 21.2085,
+    "label": "baseline"
+  },
+  {
+    "name": "history push (structured)",
+    "size": 5000,
+    "ms": 12.105,
+    "label": "baseline"
+  },
+  {
+    "name": "scene updateElement",
+    "size": 500,
+    "ms": 0.0041,
+    "label": "baseline"
+  },
+  {
+    "name": "scene getElementById",
+    "size": 500,
+    "ms": 0.0014,
+    "label": "baseline"
+  },
+  {
+    "name": "scene getNonDeletedElements",
+    "size": 500,
+    "ms": 0.0033,
+    "label": "baseline"
+  },
+  {
+    "name": "scene updateElement",
+    "size": 2000,
+    "ms": 0.0169,
+    "label": "baseline"
+  },
+  {
+    "name": "scene getElementById",
+    "size": 2000,
+    "ms": 0.0063,
+    "label": "baseline"
+  },
+  {
+    "name": "scene getNonDeletedElements",
+    "size": 2000,
+    "ms": 0.0153,
+    "label": "baseline"
+  },
+  {
+    "name": "scene updateElement",
+    "size": 5000,
+    "ms": 0.0428,
+    "label": "baseline"
+  },
+  {
+    "name": "scene getElementById",
+    "size": 5000,
+    "ms": 0.0158,
+    "label": "baseline"
+  },
+  {
+    "name": "scene getNonDeletedElements",
+    "size": 5000,
+    "ms": 0.0366,
+    "label": "baseline"
+  },
+  {
+    "name": "serialize JSON.stringify",
+    "size": 500,
+    "ms": 1.3565,
+    "label": "baseline"
+  },
+  {
+    "name": "serialize .linkt pretty",
+    "size": 500,
+    "ms": 1.6471,
+    "label": "baseline"
+  },
+  {
+    "name": "serialize JSON.stringify",
+    "size": 2000,
+    "ms": 4.9821,
+    "label": "baseline"
+  },
+  {
+    "name": "serialize .linkt pretty",
+    "size": 2000,
+    "ms": 6.1092,
+    "label": "baseline"
+  },
+  {
+    "name": "serialize JSON.stringify",
+    "size": 5000,
+    "ms": 12.4043,
+    "label": "baseline"
+  },
+  {
+    "name": "serialize .linkt pretty",
+    "size": 5000,
+    "ms": 17.9443,
+    "label": "baseline"
+  },
+  {
+    "name": "render full frame",
+    "size": 500,
+    "ms": 5.8608,
+    "label": "baseline",
+    "ctxCalls": 778224
+  },
+  {
+    "name": "render full frame",
+    "size": 2000,
+    "ms": 25.2449,
+    "label": "baseline",
+    "ctxCalls": 3927792
+  },
+  {
+    "name": "render full frame",
+    "size": 5000,
+    "ms": 61.4415,
+    "label": "baseline",
+    "ctxCalls": 11759060
+  }
+]

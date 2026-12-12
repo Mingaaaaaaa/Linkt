@@ -1,0 +1,64 @@
+/* 右下角缩放控件 */
+
+.lk-zoom {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius);
+  background: var(--lk-surface-raised);
+  backdrop-filter: blur(16px) saturate(1.6);
+  -webkit-backdrop-filter: blur(16px) saturate(1.6);
+  box-shadow: var(--lk-shadow);
+}
+
+.lk-zoom-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--lk-radius-sm);
+  background: transparent;
+  color: var(--lk-text-secondary);
+  cursor: pointer;
+  transition:
+    background-color var(--lk-duration) var(--lk-ease),
+    color var(--lk-duration) var(--lk-ease);
+}
+
+.lk-zoom-btn:hover:not([disabled]) {
+  background: var(--lk-surface-muted);
+  color: var(--lk-text);
+}
+
+.lk-zoom-btn[disabled] {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.lk-zoom-value {
+  min-width: 48px;
+  height: 28px;
+  padding: 0 6px;
+  border: none;
+  border-radius: var(--lk-radius-sm);
+  background: transparent;
+  color: var(--lk-text);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color var(--lk-duration) var(--lk-ease);
+}
+
+.lk-zoom-value:hover {
+  background: var(--lk-surface-muted);
+}

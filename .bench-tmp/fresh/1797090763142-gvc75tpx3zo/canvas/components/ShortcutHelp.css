@@ -1,0 +1,80 @@
+/* 快捷键说明 */
+
+.lk-shortcuts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 20px 28px;
+}
+
+.lk-shortcut-group {
+  min-width: 0;
+}
+
+.lk-shortcut-title {
+  margin: 0 0 8px;
+  color: var(--lk-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.lk-shortcut-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lk-shortcut-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 6px;
+  border-radius: var(--lk-radius-sm);
+}
+
+.lk-shortcut-row:hover {
+  background: var(--lk-surface-muted);
+}
+
+.lk-shortcut-keys {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-width: 112px;
+}
+
+.lk-shortcut-combo {
+  display: inline-flex;
+  align-items: center;
+}
+
+.lk-shortcut-key {
+  padding: 2px 6px;
+  border: 1px solid var(--lk-border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--lk-surface);
+  box-shadow: var(--lk-shadow-sm);
+  color: var(--lk-text);
+  font-family: var(--lk-font-mono);
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+.lk-shortcut-plus {
+  margin: 0 3px;
+  color: var(--lk-text-muted);
+  font-size: 10px;
+}
+
+.lk-shortcut-desc {
+  flex: 1;
+  min-width: 0;
+  color: var(--lk-text-secondary);
+  font-size: 13px;
+}

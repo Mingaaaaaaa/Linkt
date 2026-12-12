@@ -1,0 +1,287 @@
+[
+  {
+    "name": "hit-test",
+    "size": 500,
+    "ms": 2.0396,
+    "label": "current",
+    "points": 3500
+  },
+  {
+    "name": "hit-test index build",
+    "size": 500,
+    "ms": 0.0796,
+    "label": "current"
+  },
+  {
+    "name": "hit-test (spatial index)",
+    "size": 500,
+    "ms": 0.3822,
+    "label": "current",
+    "points": 3500
+  },
+  {
+    "name": "hit-test",
+    "size": 2000,
+    "ms": 20.5259,
+    "label": "current",
+    "points": 8000
+  },
+  {
+    "name": "hit-test index build",
+    "size": 2000,
+    "ms": 0.2849,
+    "label": "current"
+  },
+  {
+    "name": "hit-test (spatial index)",
+    "size": 2000,
+    "ms": 0.5247,
+    "label": "current",
+    "points": 8000
+  },
+  {
+    "name": "hit-test",
+    "size": 5000,
+    "ms": 105.5582,
+    "label": "current",
+    "points": 17000
+  },
+  {
+    "name": "hit-test index build",
+    "size": 5000,
+    "ms": 0.5185,
+    "label": "current"
+  },
+  {
+    "name": "hit-test (spatial index)",
+    "size": 5000,
+    "ms": 1.2154,
+    "label": "current",
+    "points": 17000
+  },
+  {
+    "name": "bbox (forEach+Math.min)",
+    "size": 500,
+    "ms": 0.0048,
+    "label": "current"
+  },
+  {
+    "name": "bbox (single pass)",
+    "size": 500,
+    "ms": 0.001,
+    "label": "current"
+  },
+  {
+    "name": "bbox (forEach+Math.min)",
+    "size": 2000,
+    "ms": 0.0191,
+    "label": "current"
+  },
+  {
+    "name": "bbox (single pass)",
+    "size": 2000,
+    "ms": 0.0057,
+    "label": "current"
+  },
+  {
+    "name": "bbox (forEach+Math.min)",
+    "size": 5000,
+    "ms": 0.0515,
+    "label": "current"
+  },
+  {
+    "name": "bbox (single pass)",
+    "size": 5000,
+    "ms": 0.0166,
+    "label": "current"
+  },
+  {
+    "name": "roughen (every frame)",
+    "size": 155,
+    "ms": 4.1804,
+    "label": "current",
+    "shapes": 155
+  },
+  {
+    "name": "roughen (cached frame)",
+    "size": 155,
+    "ms": 0,
+    "label": "current",
+    "shapes": 155
+  },
+  {
+    "name": "roughen (every frame)",
+    "size": 675,
+    "ms": 17.8018,
+    "label": "current",
+    "shapes": 675
+  },
+  {
+    "name": "roughen (cached frame)",
+    "size": 675,
+    "ms": 0.0004,
+    "label": "current",
+    "shapes": 675
+  },
+  {
+    "name": "roughen (every frame)",
+    "size": 1716,
+    "ms": 43.9778,
+    "label": "current",
+    "shapes": 1716
+  },
+  {
+    "name": "roughen (cached frame)",
+    "size": 1716,
+    "ms": 0.0011,
+    "label": "current",
+    "shapes": 1716
+  },
+  {
+    "name": "history push (JSON clone)",
+    "size": 500,
+    "ms": 2.2791,
+    "label": "current"
+  },
+  {
+    "name": "history push (structured)",
+    "size": 500,
+    "ms": 1.2059,
+    "label": "current"
+  },
+  {
+    "name": "history push (JSON clone)",
+    "size": 2000,
+    "ms": 8.5142,
+    "label": "current"
+  },
+  {
+    "name": "history push (structured)",
+    "size": 2000,
+    "ms": 4.7874,
+    "label": "current"
+  },
+  {
+    "name": "history push (JSON clone)",
+    "size": 5000,
+    "ms": 22.2242,
+    "label": "current"
+  },
+  {
+    "name": "history push (structured)",
+    "size": 5000,
+    "ms": 12.4178,
+    "label": "current"
+  },
+  {
+    "name": "scene updateElement",
+    "size": 500,
+    "ms": 0.0187,
+    "label": "current"
+  },
+  {
+    "name": "scene getElementById",
+    "size": 500,
+    "ms": 0,
+    "label": "current"
+  },
+  {
+    "name": "scene getNonDeletedElements",
+    "size": 500,
+    "ms": 0,
+    "label": "current"
+  },
+  {
+    "name": "scene updateElement",
+    "size": 2000,
+    "ms": 0.0839,
+    "label": "current"
+  },
+  {
+    "name": "scene getElementById",
+    "size": 2000,
+    "ms": 0,
+    "label": "current"
+  },
+  {
+    "name": "scene getNonDeletedElements",
+    "size": 2000,
+    "ms": 0,
+    "label": "current"
+  },
+  {
+    "name": "scene updateElement",
+    "size": 5000,
+    "ms": 0.2654,
+    "label": "current"
+  },
+  {
+    "name": "scene getElementById",
+    "size": 5000,
+    "ms": 0,
+    "label": "current"
+  },
+  {
+    "name": "scene getNonDeletedElements",
+    "size": 5000,
+    "ms": 0,
+    "label": "current"
+  },
+  {
+    "name": "serialize JSON.stringify",
+    "size": 500,
+    "ms": 1.3301,
+    "label": "current"
+  },
+  {
+    "name": "serialize .linkt pretty",
+    "size": 500,
+    "ms": 1.7117,
+    "label": "current"
+  },
+  {
+    "name": "serialize JSON.stringify",
+    "size": 2000,
+    "ms": 4.9302,
+    "label": "current"
+  },
+  {
+    "name": "serialize .linkt pretty",
+    "size": 2000,
+    "ms": 6.3743,
+    "label": "current"
+  },
+  {
+    "name": "serialize JSON.stringify",
+    "size": 5000,
+    "ms": 12.5459,
+    "label": "current"
+  },
+  {
+    "name": "serialize .linkt pretty",
+    "size": 5000,
+    "ms": 15.7235,
+    "label": "current"
+  },
+  {
+    "name": "render full frame",
+    "size": 500,
+    "ms": 1.6613,
+    "label": "current",
+    "ctxCalls": 771360
+  },
+  {
+    "name": "render full frame",
+    "size": 2000,
+    "ms": 6.5694,
+    "label": "current",
+    "ctxCalls": 3914064
+  },
+  {
+    "name": "render full frame",
+    "size": 5000,
+    "ms": 16.8831,
+    "label": "current",
+    "ctxCalls": 11738448
+  }
+]

@@ -1,0 +1,266 @@
+[
+  {
+    "name": "scene build/index",
+    "size": 500,
+    "ms": 0.0288,
+    "label": "optimized"
+  },
+  {
+    "name": "hit-test (real Scene)",
+    "size": 500,
+    "ms": 0.3754,
+    "label": "optimized",
+    "points": 3500
+  },
+  {
+    "name": "scene build/index",
+    "size": 2000,
+    "ms": 0.1105,
+    "label": "optimized"
+  },
+  {
+    "name": "hit-test (real Scene)",
+    "size": 2000,
+    "ms": 0.6737,
+    "label": "optimized",
+    "points": 8000
+  },
+  {
+    "name": "scene build/index",
+    "size": 5000,
+    "ms": 0.3084,
+    "label": "optimized"
+  },
+  {
+    "name": "hit-test (real Scene)",
+    "size": 5000,
+    "ms": 1.0827,
+    "label": "optimized",
+    "points": 17000
+  },
+  {
+    "name": "bbox (forEach+Math.min)",
+    "size": 500,
+    "ms": 0.006,
+    "label": "optimized"
+  },
+  {
+    "name": "bbox (single pass)",
+    "size": 500,
+    "ms": 0.0009,
+    "label": "optimized"
+  },
+  {
+    "name": "bbox (forEach+Math.min)",
+    "size": 2000,
+    "ms": 0.0206,
+    "label": "optimized"
+  },
+  {
+    "name": "bbox (single pass)",
+    "size": 2000,
+    "ms": 0.0066,
+    "label": "optimized"
+  },
+  {
+    "name": "bbox (forEach+Math.min)",
+    "size": 5000,
+    "ms": 0.0514,
+    "label": "optimized"
+  },
+  {
+    "name": "bbox (single pass)",
+    "size": 5000,
+    "ms": 0.0169,
+    "label": "optimized"
+  },
+  {
+    "name": "roughen (every frame)",
+    "size": 155,
+    "ms": 4.2365,
+    "label": "optimized",
+    "shapes": 155
+  },
+  {
+    "name": "roughen (cached frame)",
+    "size": 155,
+    "ms": 0,
+    "label": "optimized",
+    "shapes": 155
+  },
+  {
+    "name": "roughen (every frame)",
+    "size": 675,
+    "ms": 17.8731,
+    "label": "optimized",
+    "shapes": 675
+  },
+  {
+    "name": "roughen (cached frame)",
+    "size": 675,
+    "ms": 0.0004,
+    "label": "optimized",
+    "shapes": 675
+  },
+  {
+    "name": "roughen (every frame)",
+    "size": 1716,
+    "ms": 44.0178,
+    "label": "optimized",
+    "shapes": 1716
+  },
+  {
+    "name": "roughen (cached frame)",
+    "size": 1716,
+    "ms": 0.001,
+    "label": "optimized",
+    "shapes": 1716
+  },
+  {
+    "name": "history push (JSON clone)",
+    "size": 500,
+    "ms": 2.4296,
+    "label": "optimized"
+  },
+  {
+    "name": "history push (structured)",
+    "size": 500,
+    "ms": 1.1743,
+    "label": "optimized"
+  },
+  {
+    "name": "history push (JSON clone)",
+    "size": 2000,
+    "ms": 9.0675,
+    "label": "optimized"
+  },
+  {
+    "name": "history push (structured)",
+    "size": 2000,
+    "ms": 4.7294,
+    "label": "optimized"
+  },
+  {
+    "name": "history push (JSON clone)",
+    "size": 5000,
+    "ms": 22.6417,
+    "label": "optimized"
+  },
+  {
+    "name": "history push (structured)",
+    "size": 5000,
+    "ms": 12.149,
+    "label": "optimized"
+  },
+  {
+    "name": "scene updateElement",
+    "size": 500,
+    "ms": 0.0017,
+    "label": "optimized"
+  },
+  {
+    "name": "scene getElementById",
+    "size": 500,
+    "ms": 0,
+    "label": "optimized"
+  },
+  {
+    "name": "scene getNonDeletedElements",
+    "size": 500,
+    "ms": 0,
+    "label": "optimized"
+  },
+  {
+    "name": "scene updateElement",
+    "size": 2000,
+    "ms": 0.007,
+    "label": "optimized"
+  },
+  {
+    "name": "scene getElementById",
+    "size": 2000,
+    "ms": 0,
+    "label": "optimized"
+  },
+  {
+    "name": "scene getNonDeletedElements",
+    "size": 2000,
+    "ms": 0,
+    "label": "optimized"
+  },
+  {
+    "name": "scene updateElement",
+    "size": 5000,
+    "ms": 0.0188,
+    "label": "optimized"
+  },
+  {
+    "name": "scene getElementById",
+    "size": 5000,
+    "ms": 0,
+    "label": "optimized"
+  },
+  {
+    "name": "scene getNonDeletedElements",
+    "size": 5000,
+    "ms": 0,
+    "label": "optimized"
+  },
+  {
+    "name": "serialize JSON.stringify",
+    "size": 500,
+    "ms": 1.5023,
+    "label": "optimized"
+  },
+  {
+    "name": "serialize .linkt pretty",
+    "size": 500,
+    "ms": 2.0448,
+    "label": "optimized"
+  },
+  {
+    "name": "serialize JSON.stringify",
+    "size": 2000,
+    "ms": 5.4563,
+    "label": "optimized"
+  },
+  {
+    "name": "serialize .linkt pretty",
+    "size": 2000,
+    "ms": 7.4246,
+    "label": "optimized"
+  },
+  {
+    "name": "serialize JSON.stringify",
+    "size": 5000,
+    "ms": 13.9897,
+    "label": "optimized"
+  },
+  {
+    "name": "serialize .linkt pretty",
+    "size": 5000,
+    "ms": 19.3063,
+    "label": "optimized"
+  },
+  {
+    "name": "render full frame",
+    "size": 500,
+    "ms": 1.6681,
+    "label": "optimized",
+    "ctxCalls": 771360
+  },
+  {
+    "name": "render full frame",
+    "size": 2000,
+    "ms": 6.554,
+    "label": "optimized",
+    "ctxCalls": 3914064
+  },
+  {
+    "name": "render full frame",
+    "size": 5000,
+    "ms": 16.9252,
+    "label": "optimized",
+    "ctxCalls": 11738448
+  }
+]
