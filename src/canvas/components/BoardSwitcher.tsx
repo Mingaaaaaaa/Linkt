@@ -107,7 +107,7 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
         aria-expanded={open}
         title="切换画板"
       >
-        <BoardIcon size={16} />
+        <BoardIcon size={17} strokeWidth={1.75} />
         <span className="lk-board-name">{active?.name ?? '画板'}</span>
         <ChevronDownIcon size={14} />
       </button>
@@ -142,7 +142,7 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
                 >
                   <span className="lk-board-check">
                     {board.id === activeBoardId ? (
-                      <CheckIcon size={14} />
+                      <CheckIcon size={15} strokeWidth={2.2} />
                     ) : null}
                   </span>
                   <span className="lk-board-item-name">{board.name}</span>
@@ -156,7 +156,7 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
                   aria-label="重命名画板"
                   onClick={() => startRename(board.id, board.name)}
                 >
-                  <PencilIcon size={14} />
+                  <PencilIcon size={15} strokeWidth={1.9} />
                 </button>
                 <button
                   type="button"
@@ -170,7 +170,7 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
                     setOpen(false);
                   }}
                 >
-                  <CopyIcon size={14} />
+                  <CopyIcon size={15} strokeWidth={1.9} />
                 </button>
                 <button
                   type="button"
@@ -179,13 +179,13 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
                   aria-label="删除画板"
                   onClick={() => handleDelete(board.id)}
                 >
-                  <TrashIcon size={14} />
+                  <TrashIcon size={15} strokeWidth={1.9} />
                 </button>
               </div>
             </div>
           ))}
           <button type="button" className="lk-board-new" onClick={handleCreate}>
-            <PlusIcon size={14} />
+            <PlusIcon size={15} strokeWidth={1.9} />
             新建画板
           </button>
         </div>
