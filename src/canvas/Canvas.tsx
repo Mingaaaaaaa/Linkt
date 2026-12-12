@@ -1,50 +1,67 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Renderer } from './Renderer';
-import { useCanvasStore } from '../store/';
+import type React from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  PointerCoords,
-  ExcalidrawElement,
-  ExcalidrawTextElement,
-  NonDeletedExcalidrawElement
-} from './types';
-
-import {
-  useKeyboardShortcuts,
-  useTextEditor,
-  useElementCreation,
-  useElementInteraction,
-  useCanvasGestures
-} from './hooks';
-
-import {
-  SelectionOverlay,
-  TextEditor,
-  StylePanel,
-  ScaleRuler,
-  CollaborationDialog,
-  CollaborationCursors,
-  CollaborationStatusBar
-} from './components';
-
-import {
-  collaborationService,
   CollaborationEvent,
-  CollaborationSession
+  type CollaborationSession,
+  type CollaborationUser,
+  collaborationService,
 } from '../services/CollaborationService';
-
+import { useCanvasStore } from '../store/';
+import { resolveCanvasBackground, useThemeStore } from '../ui/theme';
+import {
+  CollaborationCursors,
+  CollaborationDialog,
+  CollaborationStatusBar,
+  ScaleRuler,
+  SelectionOverlay,
+  StylePanel,
+  TextEditor,
+} from './components';
+import { AIDialog } from './components/AIDialog';
+import {
+  PenOverlay,
+  PlaybackPanel,
+  useFramePlayback,
+} from './components/ai/frame';
+import { ContextMenu } from './components/ContextMenu';
+import { ShortcutHelp } from './components/ShortcutHelp';
+import {
+  resetZoom,
+  ZoomControl,
+  zoomByShortcut,
+} from './components/ZoomControl';
 import {
   createArrow,
   createEllipse,
+  createImage,
   createLine,
   createRectangle,
   createText,
-  createImage
 } from './ElementUtils';
-
-import { getScenePointerCoords } from './utils/coordinateUtils';
-import { ContextMenu } from './components/ContextMenu';
-import { AIDialog } from './components/AIDialog';
+import {
+  useCanvasGestures,
+  useElementCreation,
+  useElementInteraction,
+  useKeyboardShortcuts,
+  useTextEditor,
+} from './hooks';
+import { Renderer } from './Renderer';
 import { Toolbar } from './Toolbar';
+import type {
+  ExcalidrawElement,
+  ExcalidrawTextElement,
+  NonDeletedExcalidrawElement,
+  PointerCoords,
+} from './types';
+import { getScenePointerCoords } from './utils/coordinateUtils';
+
+/** 操作来源标记：区分本地操作与远程协同消息 */
+type UpdateSource = 'local' | 'remote';
+
+const UPDATE_SOURCE: Record<'LOCAL' | 'REMOTE', UpdateSource> = {
+  LOCAL: 'local',
+  REMOTE: 'remote',
+};
 
 interface CanvasProps {
   width: number;
@@ -53,7 +70,7 @@ interface CanvasProps {
   collaborationSession?: CollaborationSession | null;
   setShowCollaborationDialog: (show: boolean) => void;
   onCollaborationSessionChange: (
-    session: CollaborationSession | null | undefined
+    session: CollaborationSession | null | undefined,
   ) => void;
 }
 
@@ -63,9 +80,11 @@ export const Canvas: React.FC<CanvasProps> = ({
   showCollaborationDialog,
   collaborationSession,
   setShowCollaborationDialog,
-  onCollaborationSessionChange
+  onCollaborationSessionChange,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  // 画布可视区域（包含画布与浮动控件），滚轮缩放绑定在这里
+  const canvasSurfaceRef = useRef<HTMLDivElement>(null);
   const rendererRef = useRef<Renderer | null>(null);
   const [initialized, setInitialized] = useState(false);
   const [isSpacePressed, setIsSpacePressed] = useState(false);
@@ -78,24 +97,24 @@ export const Canvas: React.FC<CanvasProps> = ({
   }>({
     isOpen: false,
     position: { x: 0, y: 0 },
-    canvasCoords: { x: 0, y: 0 }
+    canvasCoords: { x: 0, y: 0 },
   });
 
   // 添加协同编辑相关状态
   const lastCursorPositionRef = useRef<PointerCoords | null>(null);
-  const throttleTimeoutRef = useRef<any>(null);
+  const throttleTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Zustand store hooks
   const currentTool = useCanvasStore((state) => state.currentTool);
   const setCurrentTool = useCanvasStore((state) => state.setCurrentTool);
   const selectedElementIds = useCanvasStore(
-    (state) => state.selectedElementIds
+    (state) => state.selectedElementIds,
   );
   const setSelectedElementIds = useCanvasStore(
-    (state) => state.setSelectedElementIds
+    (state) => state.setSelectedElementIds,
   );
   const viewBackgroundColor = useCanvasStore(
-    (state) => state.viewBackgroundColor
+    (state) => state.viewBackgroundColor,
   );
   const zoom = useCanvasStore((state) => state.zoom);
   const scrollX = useCanvasStore((state) => state.scrollX);
@@ -106,7 +125,7 @@ export const Canvas: React.FC<CanvasProps> = ({
   const updateElement = useCanvasStore((state) => state.updateElement);
   const deleteElement = useCanvasStore((state) => state.deleteElement);
   const getNonDeletedElements = useCanvasStore(
-    (state) => state.getNonDeletedElements
+    (state) => state.getNonDeletedElements,
   );
   const getElements = useCanvasStore((state) => state.getElements);
   const appstate = useCanvasStore((state) => state);
@@ -116,11 +135,15 @@ export const Canvas: React.FC<CanvasProps> = ({
   const undo = useCanvasStore((state) => state.undo);
   const redo = useCanvasStore((state) => state.redo);
   const startRecordingHistory = useCanvasStore(
-    (state) => state.startRecordingHistory
+    (state) => state.startRecordingHistory,
   );
   const stopRecordingHistory = useCanvasStore(
-    (state) => state.stopRecordingHistory
+    (state) => state.stopRecordingHistory,
   );
+
+  // 撤销/重做：AI 逐帧绘制期间，一次撤销会整体撤回本次 AI 绘制（见键盘快捷键里的
+  // onAiUndo/onAiRedo 拦截），避免逐帧创建的元素产生几十条撤销记录。
+  const framePlaybackRef = useRef<typeof framePlayback | null>(null);
 
   // 在相关状态导入处添加 showGrid
   const showGrid = useCanvasStore((state) => state.showGrid);
@@ -131,9 +154,22 @@ export const Canvas: React.FC<CanvasProps> = ({
 
   // 添加 AIDialog 相关状态
   const [showAIDialog, setShowAIDialog] = useState(false);
+  // 快捷键说明面板
+  const [showShortcuts, setShowShortcuts] = useState(false);
+
+  // AI 逐帧绘制：播放器 + 画布状态
+  const framePlayback = useFramePlayback({
+    collaboration: {
+      isConnected: () => collaborationSession?.isConnected === true,
+      addElement: (element) => collaborationService.addElement(element),
+      updateElement: (id, updates) =>
+        collaborationService.updateElement(id, updates),
+      deleteElement: (id) => collaborationService.deleteElement(id),
+    },
+  });
 
   // 手动触发渲染函数
-  const forceRender = () => {
+  const renderNow = () => {
     if (rendererRef.current) {
       try {
         const elements = getNonDeletedElements();
@@ -151,7 +187,7 @@ export const Canvas: React.FC<CanvasProps> = ({
           gridSize: 20,
           showGrid, // 添加网格显示状态
           showRulers,
-          rulerUnit
+          rulerUnit,
         };
         rendererRef.current.render(elements, appState);
       } catch (error) {
@@ -160,115 +196,118 @@ export const Canvas: React.FC<CanvasProps> = ({
     }
   };
 
-  // 创建来源标记，用于区分本地和远程操作
-  const UPDATE_SOURCE = {
-    LOCAL: 'local',
-    REMOTE: 'remote'
-  };
+  // 对外暴露稳定的 forceRender：内部始终调用最新的 renderNow，
+  // 避免把每帧都会变化的函数作为 effect 依赖。
+  const renderNowRef = useRef(renderNow);
+  renderNowRef.current = renderNow;
+  const forceRender = useCallback(() => renderNowRef.current(), []);
 
   // 创建带协同功能的操作函数，增加操作来源标记
-  const handleAddElementWithCollaboration = (
-    element: any,
-    source = UPDATE_SOURCE.LOCAL
-  ) => {
-    // 确保元素有版本和时间戳
-    if (!element.version) {
-      element.version = 1;
-    }
-    if (!element.lastModified) {
-      element.lastModified = Date.now();
-    }
-
-    // 只有本地操作才需要记录历史和发送到服务器
-    if (source === UPDATE_SOURCE.LOCAL) {
-      // 添加元素是离散操作，直接记录历史
-      addElement(element);
-      if (collaborationSession && collaborationSession.isConnected) {
-        collaborationService.addElement(element);
+  const handleAddElementWithCollaboration = useCallback(
+    (element: ExcalidrawElement, source = UPDATE_SOURCE.LOCAL) => {
+      // 确保元素有版本和时间戳
+      if (!element.version) {
+        element.version = 1;
       }
-    } else {
-      // 远程操作直接应用，不记录历史
-      const { scene } = useCanvasStore.getState();
-      const elementWithVersion = {
-        ...element,
-        version: element.version || 1,
-        lastModified: element.lastModified || Date.now()
-      };
-      scene.addElement(elementWithVersion);
-      useCanvasStore.setState({
-        scene: scene,
-        elements: [...scene.getElements()]
-      });
-    }
-  };
-
-  const handleUpdateElementWithCollaboration = (
-    elementId: string,
-    updates: any,
-    source = UPDATE_SOURCE.LOCAL
-  ) => {
-    // 获取当前元素
-    const currentElement = useCanvasStore
-      .getState()
-      .scene.getElementById(elementId);
-    // 如果元素存在，记录原始版本号用于冲突检测
-    if (currentElement && source === UPDATE_SOURCE.LOCAL) {
-      updates = {
-        ...updates,
-        originalVersion: currentElement.version || 1,
-        version: (currentElement.version || 1) + 1,
-        lastModified: Date.now()
-      };
-    }
-
-    // 只有本地操作才需要记录历史和发送到服务器
-    if (source === UPDATE_SOURCE.LOCAL) {
-      updateElement(elementId, updates);
-      if (collaborationSession && collaborationSession.isConnected) {
-        collaborationService.updateElement(elementId, updates);
+      if (!element.lastModified) {
+        element.lastModified = Date.now();
       }
-    } else {
-      // 远程操作直接应用，不记录历史
-      const { scene } = useCanvasStore.getState();
-      const element = scene.getElementById(elementId);
-      if (element) {
-        scene.updateElement(elementId, { ...element, ...updates });
+
+      // 只有本地操作才需要记录历史和发送到服务器
+      if (source === UPDATE_SOURCE.LOCAL) {
+        // 添加元素是离散操作，直接记录历史
+        addElement(element);
+        if (collaborationSession?.isConnected) {
+          collaborationService.addElement(element);
+        }
       } else {
-        scene.updateElement(elementId, updates);
+        // 远程操作直接应用，不记录历史
+        const { scene } = useCanvasStore.getState();
+        const elementWithVersion = {
+          ...element,
+          version: element.version || 1,
+          lastModified: element.lastModified || Date.now(),
+        };
+        scene.addElement(elementWithVersion);
+        useCanvasStore.setState({
+          scene: scene,
+          elements: [...scene.getElements()],
+        });
       }
-      useCanvasStore.setState({
-        scene: scene,
-        elements: [...scene.getElements()]
-      });
-    }
-  };
+    },
+    [addElement, collaborationSession],
+  );
 
-  const handleDeleteElementWithCollaboration = (
-    elementId: string,
-    source = UPDATE_SOURCE.LOCAL
-  ) => {
-    // 只有本地操作才需要记录历史和发送到服务器
-    if (source === UPDATE_SOURCE.LOCAL) {
-      deleteElement(elementId);
-      if (collaborationSession && collaborationSession.isConnected) {
-        collaborationService.deleteElement(elementId);
+  const handleUpdateElementWithCollaboration = useCallback(
+    (
+      elementId: string,
+      updates: Partial<ExcalidrawElement>,
+      source = UPDATE_SOURCE.LOCAL,
+    ) => {
+      // 获取当前元素
+      const currentElement = useCanvasStore
+        .getState()
+        .scene.getElementById(elementId);
+      // 如果元素存在，记录原始版本号用于冲突检测
+      if (currentElement && source === UPDATE_SOURCE.LOCAL) {
+        updates = {
+          ...updates,
+          originalVersion: currentElement.version || 1,
+          version: (currentElement.version || 1) + 1,
+          lastModified: Date.now(),
+        };
       }
-    } else {
-      // 远程操作直接应用，不记录历史
-      const { scene } = useCanvasStore.getState();
-      scene.deleteElement(elementId);
-      useCanvasStore.setState({
-        scene: scene,
-        elements: [...scene.getElements()]
-      });
-    }
-  };
+
+      // 只有本地操作才需要记录历史和发送到服务器
+      if (source === UPDATE_SOURCE.LOCAL) {
+        updateElement(elementId, updates);
+        if (collaborationSession?.isConnected) {
+          collaborationService.updateElement(elementId, updates);
+        }
+      } else {
+        // 远程操作直接应用，不记录历史
+        const { scene } = useCanvasStore.getState();
+        const element = scene.getElementById(elementId);
+        if (element) {
+          scene.updateElement(elementId, { ...element, ...updates });
+        } else {
+          scene.updateElement(elementId, updates);
+        }
+        useCanvasStore.setState({
+          scene: scene,
+          elements: [...scene.getElements()],
+        });
+      }
+    },
+    [updateElement, collaborationSession],
+  );
+
+  const handleDeleteElementWithCollaboration = useCallback(
+    (elementId: string, source = UPDATE_SOURCE.LOCAL) => {
+      // 只有本地操作才需要记录历史和发送到服务器
+      if (source === UPDATE_SOURCE.LOCAL) {
+        deleteElement(elementId);
+        if (collaborationSession?.isConnected) {
+          collaborationService.deleteElement(elementId);
+        }
+      } else {
+        // 远程操作直接应用，不记录历史
+        const { scene } = useCanvasStore.getState();
+        scene.deleteElement(elementId);
+        useCanvasStore.setState({
+          scene: scene,
+          elements: [...scene.getElements()],
+        });
+      }
+    },
+    [deleteElement, collaborationSession],
+  );
 
   const updateTextWithCollaboration = (
     elementId: string,
-    updates: Partial<ExcalidrawElement>
+    updates: Partial<ExcalidrawElement>,
   ) => {
-    if (collaborationSession && collaborationSession.isConnected) {
+    if (collaborationSession?.isConnected) {
       collaborationService.updateElement(elementId, updates);
     }
     updateElement(elementId, updates);
@@ -279,7 +318,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     setEditingText,
     handleTextInputChange,
     handleTextInputBlur,
-    handleTextInputKeyDown
+    handleTextInputKeyDown,
   } = useTextEditor(updateTextWithCollaboration, forceRender);
 
   const {
@@ -292,12 +331,12 @@ export const Canvas: React.FC<CanvasProps> = ({
     handleEraserMouseDown: originalHandleEraserMouseDown,
     handleElementDrag,
     handleElementResize,
-    updateSelectionBox
+    updateSelectionBox,
   } = useElementInteraction(
     handleUpdateElementWithCollaboration,
     handleDeleteElementWithCollaboration,
     getNonDeletedElements,
-    forceRender
+    forceRender,
   );
 
   // 覆盖橡皮擦处理函数，支持协同
@@ -309,18 +348,27 @@ export const Canvas: React.FC<CanvasProps> = ({
     freeDrawing,
     startFreeDrawing,
     updateFreeDrawing,
-    finishFreeDrawing
+    finishFreeDrawing,
   } = useElementCreation(
     handleAddElementWithCollaboration,
     handleUpdateElementWithCollaboration,
     setSelectedElementIds,
-    forceRender
+    forceRender,
   );
 
-  const { panInfo, setPanInfo, handlePan, handleZoom } = useCanvasGestures(
+  const { panInfo, setPanInfo, handlePan } = useCanvasGestures({
     setZoom,
-    setScrollPosition
-  );
+    setScrollPosition,
+  });
+
+  // 缩放快捷键以画布视为中心，尺寸取当前窗口
+  const getViewportSize = () => {
+    const el = canvasSurfaceRef.current;
+    return {
+      width: el?.clientWidth || window.innerWidth,
+      height: el?.clientHeight || window.innerHeight,
+    };
+  };
 
   // 使用键盘快捷键
   useKeyboardShortcuts({
@@ -343,16 +391,85 @@ export const Canvas: React.FC<CanvasProps> = ({
         canvasRef,
         scrollX,
         scrollY,
-        zoom.value
-      )
+        zoom.value,
+      ),
+    onZoomIn: () => zoomByShortcut(1, getViewportSize),
+    onZoomOut: () => zoomByShortcut(-1, getViewportSize),
+    onZoomReset: () => resetZoom(getViewportSize),
+    onShowShortcuts: () => setShowShortcuts((v) => !v),
+    onAiUndo: () => {
+      const frame = framePlaybackRef.current;
+      if (!frame?.batchOpen()) return false;
+      frame.rollback();
+      return true;
+    },
+    onAiRedo: () => framePlaybackRef.current?.batchOpen() ?? false,
+    onAiEscape: () => {
+      const frame = framePlaybackRef.current;
+      if (!frame?.hasSession) return false;
+      if (frame.state.status === 'playing' || frame.state.status === 'paused') {
+        frame.cancel();
+        return false;
+      }
+      if (
+        frame.state.status === 'completed' ||
+        frame.state.status === 'cancelled'
+      ) {
+        frame.commit();
+        return true;
+      }
+      return false;
+    },
   });
+
+  // 让撤销包装器与播放器保持同步（ref 可变，不触发重渲染）
+  framePlaybackRef.current = framePlayback;
+
+  // AI 逐帧绘制面板快捷键：空格 播放/暂停、→ 下一步
+  useEffect(() => {
+    const handleFrameKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (!framePlayback.hasSession) return;
+      const status = framePlayback.state.status;
+
+      if (e.key === ' ' && !isSpacePressed) {
+        // 播放中：空格暂停；暂停时：空格继续
+        if (status === 'playing') {
+          e.preventDefault();
+          framePlayback.pause();
+        }
+        // 注意：暂停状态下不抢占空格，避免与画布的“按住空格平移”冲突，
+        // 继续播放请点击播放按钮或按 →。
+        return;
+      }
+
+      if (
+        e.key === 'ArrowRight' &&
+        (status === 'playing' || status === 'paused' || status === 'idle')
+      ) {
+        e.preventDefault();
+        framePlayback.next();
+      }
+    };
+
+    window.addEventListener('keydown', handleFrameKeyDown);
+    return () => window.removeEventListener('keydown', handleFrameKeyDown);
+  }, [framePlayback, isSpacePressed]);
 
   // 添加样式面板状态
   const [showStylePanel, setShowStylePanel] = useState(false);
 
   // 获取当前选中的元素
   const selectedElements = getNonDeletedElements().filter(
-    (element) => selectedElementIds[element.id]
+    (element) => selectedElementIds[element.id],
   );
 
   // 关闭样式面板
@@ -375,13 +492,13 @@ export const Canvas: React.FC<CanvasProps> = ({
     const lastProcessedOperations = {
       update: new Map<string, number>(),
       add: new Map<string, number>(),
-      delete: new Map<string, number>()
+      delete: new Map<string, number>(),
     };
 
     // 元素更新事件处理优化
     const handleElementUpdate = (data: {
       elementId: string;
-      updates: any;
+      updates: Partial<ExcalidrawElement>;
       userId: string;
       timestamp?: number;
       version?: number;
@@ -426,7 +543,7 @@ export const Canvas: React.FC<CanvasProps> = ({
             handleUpdateElementWithCollaboration(
               data.elementId,
               data.updates,
-              UPDATE_SOURCE.REMOTE
+              UPDATE_SOURCE.REMOTE,
             );
           } else if (remoteVersion < localVersion) {
             console.log('保留本地版本(版本号更高)');
@@ -439,7 +556,7 @@ export const Canvas: React.FC<CanvasProps> = ({
               handleUpdateElementWithCollaboration(
                 data.elementId,
                 data.updates,
-                UPDATE_SOURCE.REMOTE
+                UPDATE_SOURCE.REMOTE,
               );
             } else {
               console.log('保留本地版本(时间戳更新)');
@@ -451,7 +568,7 @@ export const Canvas: React.FC<CanvasProps> = ({
           handleUpdateElementWithCollaboration(
             data.elementId,
             data.updates,
-            UPDATE_SOURCE.REMOTE
+            UPDATE_SOURCE.REMOTE,
           );
         }
       } else {
@@ -459,7 +576,7 @@ export const Canvas: React.FC<CanvasProps> = ({
         handleUpdateElementWithCollaboration(
           data.elementId,
           data.updates,
-          UPDATE_SOURCE.REMOTE
+          UPDATE_SOURCE.REMOTE,
         );
       }
       requestAnimationFrame(forceRender);
@@ -467,7 +584,7 @@ export const Canvas: React.FC<CanvasProps> = ({
 
     // 添加元素事件处理
     const handleElementAdd = (data: {
-      element: any;
+      element: ExcalidrawElement;
       userId: string;
       timestamp?: number;
     }) => {
@@ -529,7 +646,7 @@ export const Canvas: React.FC<CanvasProps> = ({
       // 使用标记为远程来源的方法应用删除
       handleDeleteElementWithCollaboration(
         data.elementId,
-        UPDATE_SOURCE.REMOTE
+        UPDATE_SOURCE.REMOTE,
       );
 
       // 触发重新渲染
@@ -538,8 +655,13 @@ export const Canvas: React.FC<CanvasProps> = ({
 
     // 场景同步事件处理
     const handleSceneSync = (data: {
-      elements: any[];
-      appState: any;
+      elements: ExcalidrawElement[];
+      appState: {
+        zoom?: { value: number };
+        scrollX?: number;
+        scrollY?: number;
+        viewBackgroundColor?: string;
+      };
       userId: string;
     }) => {
       // 忽略自己发出的同步
@@ -571,33 +693,42 @@ export const Canvas: React.FC<CanvasProps> = ({
     };
 
     // 用户加入事件处理
-    const handleUserJoin = (data: { user: any; users: any[] }) => {
+    const handleUserJoin = (data: {
+      user: CollaborationUser;
+      users: CollaborationUser[];
+    }) => {
       console.log('用户加入:', data);
       if (collaborationSession && onCollaborationSessionChange) {
         // 更新会话中的用户列表
         const updatedSession = {
           ...collaborationSession,
-          connectedUsers: data.users
+          connectedUsers: data.users,
         };
         onCollaborationSessionChange(updatedSession);
       }
     };
 
     // 用户离开事件处理
-    const handleUserLeave = (data: { userId: string; users: any[] }) => {
+    const handleUserLeave = (data: {
+      userId: string;
+      users: CollaborationUser[];
+    }) => {
       console.log('用户离开:', data);
       if (collaborationSession && onCollaborationSessionChange) {
         // 更新会话中的用户列表
         const updatedSession = {
           ...collaborationSession,
-          connectedUsers: data.users
+          connectedUsers: data.users,
         };
         onCollaborationSessionChange(updatedSession);
       }
     };
 
     // 房间状态更新事件处理
-    const handleRoomStatusUpdate = (data: { roomId: string; users: any[] }) => {
+    const handleRoomStatusUpdate = (data: {
+      roomId: string;
+      users: CollaborationUser[];
+    }) => {
       console.log('收到房间状态更新:', data);
       if (
         collaborationSession &&
@@ -607,7 +738,7 @@ export const Canvas: React.FC<CanvasProps> = ({
         // 更新会话中的用户列表
         const updatedSession = {
           ...collaborationSession,
-          connectedUsers: data.users
+          connectedUsers: data.users,
         };
         onCollaborationSessionChange(updatedSession);
       }
@@ -644,11 +775,11 @@ export const Canvas: React.FC<CanvasProps> = ({
     // 注册事件监听
     collaborationService.on(
       CollaborationEvent.UPDATE_ELEMENT,
-      handleElementUpdate
+      handleElementUpdate,
     );
     collaborationService.on(
       CollaborationEvent.DELETE_ELEMENT,
-      handleElementDelete
+      handleElementDelete,
     );
     collaborationService.on(CollaborationEvent.ADD_ELEMENT, handleElementAdd);
     collaborationService.on(CollaborationEvent.SYNC_SCENE, handleSceneSync);
@@ -656,53 +787,53 @@ export const Canvas: React.FC<CanvasProps> = ({
     collaborationService.on(CollaborationEvent.USER_LEAVE, handleUserLeave);
     collaborationService.on(
       CollaborationEvent.ROOM_STATUS_UPDATE,
-      handleRoomStatusUpdate
+      handleRoomStatusUpdate,
     );
     collaborationService.on(
       CollaborationEvent.CURSOR_POSITION,
-      updateOtherCursor
+      updateOtherCursor,
     );
 
     // 清理函数
     return () => {
       collaborationService.off(
         CollaborationEvent.UPDATE_ELEMENT,
-        handleElementUpdate
+        handleElementUpdate,
       );
       collaborationService.off(
         CollaborationEvent.DELETE_ELEMENT,
-        handleElementDelete
+        handleElementDelete,
       );
       collaborationService.off(
         CollaborationEvent.ADD_ELEMENT,
-        handleElementAdd
+        handleElementAdd,
       );
       collaborationService.off(CollaborationEvent.SYNC_SCENE, handleSceneSync);
       collaborationService.off(CollaborationEvent.USER_JOIN, handleUserJoin);
       collaborationService.off(CollaborationEvent.USER_LEAVE, handleUserLeave);
       collaborationService.off(
         CollaborationEvent.ROOM_STATUS_UPDATE,
-        handleRoomStatusUpdate
+        handleRoomStatusUpdate,
       );
       collaborationService.off(
         CollaborationEvent.CURSOR_POSITION,
-        updateOtherCursor
+        updateOtherCursor,
       );
     };
   }, [
     collaborationSession,
-    addElement,
-    updateElement,
-    deleteElement,
     setZoom,
     setScrollPosition,
     forceRender,
-    onCollaborationSessionChange
+    onCollaborationSessionChange, // 本地不存在此元素，直接应用远程更新
+    handleUpdateElementWithCollaboration, // 使用标记为远程来源的方法应用删除
+    handleDeleteElementWithCollaboration, // 使用标记为远程来源的方法应用添加
+    handleAddElementWithCollaboration,
   ]);
 
   // 修改定期发送光标位置的逻辑，提高更新频率
   useEffect(() => {
-    if (!collaborationSession || !collaborationSession.isConnected) return;
+    if (!collaborationSession?.isConnected) return;
 
     // 当有其他用户在房间时才发送光标位置
     if (collaborationSession.connectedUsers.length <= 1) return;
@@ -712,7 +843,7 @@ export const Canvas: React.FC<CanvasProps> = ({
         if (lastCursorPositionRef.current) {
           collaborationService.updateCursorPosition(
             lastCursorPositionRef.current.x,
-            lastCursorPositionRef.current.y
+            lastCursorPositionRef.current.y,
           );
         }
       } catch (error) {
@@ -732,11 +863,10 @@ export const Canvas: React.FC<CanvasProps> = ({
   useEffect(() => {
     // 设定定期全量同步的间隔（比如每30秒）
     const syncInterval = 30000;
-    let lastSyncTime = Date.now();
 
     // 定期全量同步
     const periodicSync = setInterval(() => {
-      if (collaborationSession && collaborationSession.isConnected) {
+      if (collaborationSession?.isConnected) {
         // 只有当有其他用户在房间时才进行同步
         if (collaborationSession.connectedUsers.length > 1) {
           const elements = [...getElements()];
@@ -744,10 +874,9 @@ export const Canvas: React.FC<CanvasProps> = ({
             zoom: zoom,
             scrollX: scrollX,
             scrollY: scrollY,
-            viewBackgroundColor: viewBackgroundColor
+            viewBackgroundColor: viewBackgroundColor,
           };
           collaborationService.syncScene(elements, appState);
-          lastSyncTime = Date.now();
         }
       }
     }, syncInterval);
@@ -761,7 +890,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     zoom,
     scrollX,
     scrollY,
-    viewBackgroundColor
+    viewBackgroundColor,
   ]);
 
   // 初始化渲染器和示例元素
@@ -779,33 +908,33 @@ export const Canvas: React.FC<CanvasProps> = ({
             strokeColor: '#1864ab',
             backgroundColor: '#a5d8ff',
             roughness: 2,
-            seed: Math.floor(Math.random() * 2000)
+            seed: Math.floor(Math.random() * 2000),
           });
 
           const ellipse = createEllipse(400, 100, 150, 100, {
             strokeColor: '#e67700',
             backgroundColor: '#ffec99',
             roughness: 2,
-            seed: Math.floor(Math.random() * 2000)
+            seed: Math.floor(Math.random() * 2000),
           });
 
           const line = createLine(100, 300, 300, 0, {
             strokeColor: '#c92a2a',
             strokeWidth: 2,
             roughness: 1,
-            seed: Math.floor(Math.random() * 2000)
+            seed: Math.floor(Math.random() * 2000),
           });
 
           const arrow = createArrow(400, 200, 200, 100, {
             strokeColor: '#2b8a3e',
             strokeWidth: 2,
             roughness: 1,
-            seed: Math.floor(Math.random() * 2000)
+            seed: Math.floor(Math.random() * 2000),
           });
 
           const text = createText(400, 300, 200, 50, {
             strokeColor: '#2b8a3e',
-            seed: Math.floor(Math.random() * 2000)
+            seed: Math.floor(Math.random() * 2000),
           });
 
           // 添加元素到 store
@@ -822,9 +951,13 @@ export const Canvas: React.FC<CanvasProps> = ({
 
       setInitialized(true);
     }
-  }, [canvasRef, initialized, addElement, getElements]);
+  }, [initialized, addElement, getElements, forceRender]);
+
+  // 主题切换时重绘画布（未单独设置画布颜色时背景跟随主题）
+  const themeMode = useThemeStore((state) => state.mode);
 
   // 当场景或状态变化时重新渲染
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 通过依赖 elements / themeMode 触发重绘，函数体内读取最新渲染状态
   useEffect(() => {
     if (rendererRef.current && !editingText) {
       try {
@@ -843,7 +976,7 @@ export const Canvas: React.FC<CanvasProps> = ({
           gridSize: 20, // 网格大小
           showGrid, // 添加网格显示状态
           showRulers,
-          rulerUnit
+          rulerUnit,
         };
         rendererRef.current.render(elements, appState);
       } catch (error) {
@@ -860,11 +993,12 @@ export const Canvas: React.FC<CanvasProps> = ({
     scrollX,
     scrollY,
     currentTool,
-    elements,
     editingText,
-    showGrid, // 添加到依赖数组中
+    showGrid,
     showRulers,
-    rulerUnit
+    rulerUnit,
+    elements,
+    themeMode,
   ]);
 
   // 处理窗口大小变化
@@ -880,7 +1014,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     handleResize();
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
-  }, [width, height]);
+  }, [width, height, forceRender]);
 
   const handleCloseCollaborationDialog = () => {
     setShowCollaborationDialog(false);
@@ -896,7 +1030,7 @@ export const Canvas: React.FC<CanvasProps> = ({
       zoom: zoom,
       scrollX: scrollX,
       scrollY: scrollY,
-      viewBackgroundColor: viewBackgroundColor
+      viewBackgroundColor: viewBackgroundColor,
     };
     collaborationService.syncScene(elements, appState);
   };
@@ -917,7 +1051,7 @@ export const Canvas: React.FC<CanvasProps> = ({
       canvasRef,
       scrollX,
       scrollY,
-      zoom.value
+      zoom.value,
     );
 
     // 保存光标位置，用于协同编辑
@@ -934,7 +1068,7 @@ export const Canvas: React.FC<CanvasProps> = ({
         if (lastCursorPositionRef.current) {
           collaborationService.updateCursorPosition(
             lastCursorPositionRef.current.x,
-            lastCursorPositionRef.current.y
+            lastCursorPositionRef.current.y,
           );
         }
       }, 100);
@@ -976,52 +1110,66 @@ export const Canvas: React.FC<CanvasProps> = ({
         collaborationService.leaveRoom();
       }
     };
-  }, []);
+  }, [elements]);
 
-  // 处理鼠标滚轮缩放
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+  // 处理鼠标滚轮缩放（缩放以指针为锚点，平移按屏幕像素计算）
+  const handleWheel = (e: WheelEvent) => {
     if (editingText) return;
 
     const isZooming = e.ctrlKey || e.metaKey;
-
-    // Retrieve canvas bounding rect only once
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
 
-    const { clientX, clientY, deltaX, deltaY } = e;
-    const { left, top } = rect;
+    // 触控板双指缩放时浏览器会自带页面缩放，统一在这里接管
+    e.preventDefault();
 
-    const x = clientX - left;
-    const y = clientY - top;
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const currentZoom = zoom.value;
 
-    if (isZooming) {
-      e.preventDefault();
-
-      // Zoom calculation with clamping
-      const zoomFactor = 0.1;
-      const direction = Math.sign(deltaY);
-      const currentZoom = zoom.value;
-      const newZoom = Math.min(
-        10,
-        Math.max(0.1, currentZoom * (1 - direction * zoomFactor))
-      );
-
-      if (newZoom === currentZoom) return; // Skip redundant updates
-
-      // Calculate scene position relative to mouse pointer
-      const sceneX = (x - scrollX) / currentZoom;
-      const sceneY = (y - scrollY) / currentZoom;
-
-      // Adjust scroll to keep mouse position stable
-      const newScrollX = scrollX + (sceneX - (x - scrollX) / newZoom) * newZoom;
-      const newScrollY = scrollY + (sceneY - (y - scrollY) / newZoom) * newZoom;
-
-      setZoom(newZoom);
-      setScrollPosition(newScrollX, newScrollY);
-    } else {
-      setScrollPosition(scrollX - deltaX, scrollY - deltaY);
+    if (!isZooming) {
+      // 普通滚轮 = 平移。按屏幕像素平移，并按当前缩放换算，滚动速度才不受缩放影响
+      setScrollPosition(scrollX - e.deltaX, scrollY - e.deltaY);
+      return;
     }
+
+    // deltaMode: 0=像素 1=行 2=页，不同设备/浏览器单位不同，先归一化
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rect.height : 1;
+    const delta = e.deltaY * unit;
+
+    // 指数缩放：小滚动平滑、大滚动也不会一步跳到极限
+    const factor = Math.exp(-delta * 0.0015);
+    const newZoom = Math.min(10, Math.max(0.1, currentZoom * factor));
+    if (Math.abs(newZoom - currentZoom) < 1e-6) return;
+
+    // 保持指针下方的场景内容不动
+    const sceneX = (x - scrollX) / currentZoom;
+    const sceneY = (y - scrollY) / currentZoom;
+    const newScrollX = x - sceneX * newZoom;
+    const newScrollY = y - sceneY * newZoom;
+
+    setScrollPosition(newScrollX, newScrollY);
+    setZoom(newZoom);
   };
+
+  // React 的 onWheel 是 passive 的，无法阻止浏览器默认缩放，因此手动注册非 passive 监听
+  const handleWheelRef = useRef(handleWheel);
+  handleWheelRef.current = handleWheel;
+
+  useEffect(() => {
+    const surfaceRef = canvasSurfaceRef.current;
+    if (!surfaceRef) return;
+
+    const onWheel = (event: WheelEvent) => {
+      // 浮层面板（AI 面板、样式面板、缩放控件等）内的滚动不触发画布缩放
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.('[data-lk-floating]')) return;
+      handleWheelRef.current(event);
+    };
+
+    surfaceRef.addEventListener('wheel', onWheel, { passive: false });
+    return () => surfaceRef.removeEventListener('wheel', onWheel);
+  }, []);
 
   // 处理鼠标按下事件
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -1037,7 +1185,7 @@ export const Canvas: React.FC<CanvasProps> = ({
       canvasRef,
       scrollX,
       scrollY,
-      zoom.value
+      zoom.value,
     );
 
     // 如果是空格键按下、中键按下或者当前工具是手形工具，则开始平移
@@ -1051,7 +1199,7 @@ export const Canvas: React.FC<CanvasProps> = ({
         startX: clientX,
         startY: clientY,
         startScrollX: scrollX,
-        startScrollY: scrollY
+        startScrollY: scrollY,
       });
       return;
     }
@@ -1060,7 +1208,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     const elements = getNonDeletedElements();
     const selectedElementIds = appstate.selectedElementIds;
     const selectedElementsArray = elements.filter(
-      (element) => selectedElementIds[element.id]
+      (element) => selectedElementIds[element.id],
     );
 
     // 检查是否点击了拉伸点（只适用于单元素选择）
@@ -1070,7 +1218,7 @@ export const Canvas: React.FC<CanvasProps> = ({
         selectedElement,
         sceneCoords.x,
         sceneCoords.y,
-        zoom.value
+        zoom.value,
       );
 
       if (resizeHandle) {
@@ -1080,7 +1228,7 @@ export const Canvas: React.FC<CanvasProps> = ({
           handle: resizeHandle,
           originalElement: { ...selectedElement },
           originalMouseX: sceneCoords.x,
-          originalMouseY: sceneCoords.y
+          originalMouseY: sceneCoords.y,
         });
         // 开始记录历史
         startRecordingHistory();
@@ -1097,7 +1245,7 @@ export const Canvas: React.FC<CanvasProps> = ({
         sceneCoords.x >= element.x &&
         sceneCoords.x <= element.x + element.width &&
         sceneCoords.y >= element.y &&
-        sceneCoords.y <= element.y + element.height
+        sceneCoords.y <= element.y + element.height,
     );
 
     // 如果有选中的元素且当前工具是选择工具
@@ -1108,7 +1256,7 @@ export const Canvas: React.FC<CanvasProps> = ({
           elementIds: selectedElementsArray.map((el) => el.id),
           startX: sceneCoords.x,
           startY: sceneCoords.y,
-          originalElements: selectedElementsArray.map((el) => ({ ...el }))
+          originalElements: selectedElementsArray.map((el) => ({ ...el })),
         });
         // 开始记录历史
         startRecordingHistory();
@@ -1136,7 +1284,7 @@ export const Canvas: React.FC<CanvasProps> = ({
               elementIds: [element.id],
               startX: sceneCoords.x,
               startY: sceneCoords.y,
-              originalElements: [{ ...element }]
+              originalElements: [{ ...element }],
             });
             // 开始记录历史
             startRecordingHistory();
@@ -1153,7 +1301,7 @@ export const Canvas: React.FC<CanvasProps> = ({
             x: sceneCoords.x,
             y: sceneCoords.y,
             width: 0,
-            height: 0
+            height: 0,
           });
         }
         return;
@@ -1261,7 +1409,7 @@ export const Canvas: React.FC<CanvasProps> = ({
         x: sceneCoords.x,
         y: sceneCoords.y,
         width: 0,
-        height: 0
+        height: 0,
       });
     }
   };
@@ -1269,7 +1417,7 @@ export const Canvas: React.FC<CanvasProps> = ({
   // 处理元素创建
   const handleElementCreation = (
     type: ExcalidrawElement['type'],
-    sceneCoords: PointerCoords
+    sceneCoords: PointerCoords,
   ) => {
     // 这里只是简单地创建一个新元素
     // 在实际应用中，应该启动一个拖拽操作来确定元素的大小
@@ -1281,27 +1429,27 @@ export const Canvas: React.FC<CanvasProps> = ({
     switch (type) {
       case 'rectangle':
         newElement = createRectangle(sceneCoords.x, sceneCoords.y, 100, 80, {
-          seed
+          seed,
         });
         break;
       case 'ellipse':
         newElement = createEllipse(sceneCoords.x, sceneCoords.y, 100, 80, {
-          seed
+          seed,
         });
         break;
       case 'line':
         newElement = createLine(sceneCoords.x, sceneCoords.y, 100, 100, {
-          seed
+          seed,
         });
         break;
       case 'arrow':
         newElement = createArrow(sceneCoords.x, sceneCoords.y, 100, 100, {
-          seed
+          seed,
         });
         break;
       case 'text':
         newElement = createText(sceneCoords.x, sceneCoords.y, 100, 50, {
-          seed
+          seed,
         });
         break;
       default:
@@ -1343,7 +1491,7 @@ export const Canvas: React.FC<CanvasProps> = ({
       canvasRef,
       scrollX,
       scrollY,
-      zoom.value
+      zoom.value,
     );
 
     // 检查是否双击了文本元素
@@ -1376,7 +1524,7 @@ export const Canvas: React.FC<CanvasProps> = ({
           x,
           y,
           width,
-          height
+          height,
         });
 
         break;
@@ -1398,14 +1546,14 @@ export const Canvas: React.FC<CanvasProps> = ({
       canvasRef,
       scrollX,
       scrollY,
-      zoom.value
+      zoom.value,
     );
 
     // 打开上下文菜单
     setContextMenu({
       isOpen: true,
       position: { x: clientX, y: clientY },
-      canvasCoords: { x: sceneCoords.x, y: sceneCoords.y }
+      canvasCoords: { x: sceneCoords.x, y: sceneCoords.y },
     });
   };
 
@@ -1418,23 +1566,23 @@ export const Canvas: React.FC<CanvasProps> = ({
   useEffect(() => {
     // 监听图片上传事件
     const handleImageUpload = (event: CustomEvent) => {
-      if (event.detail && event.detail.dataURL) {
+      if (event.detail?.dataURL) {
         loadImageAndAddToCanvas(
           event.detail.dataURL,
           event.detail.fileType,
-          event.detail.fileName
+          event.detail.fileName,
         );
       }
     };
 
     // 监听图片粘贴事件（来自useKeyboardShortcuts的粘贴处理）
     const handleImagePaste = (event: CustomEvent) => {
-      if (event.detail && event.detail.dataURL) {
+      if (event.detail?.dataURL) {
         loadImageAndAddToCanvas(
           event.detail.dataURL,
           event.detail.fileType,
           event.detail.fileName,
-          event.detail.position
+          event.detail.position,
         );
       }
     };
@@ -1450,12 +1598,12 @@ export const Canvas: React.FC<CanvasProps> = ({
           if (blob) {
             const reader = new FileReader();
             reader.onload = (e) => {
-              if (e.target && e.target.result) {
+              if (e.target?.result) {
                 // 使用当前鼠标位置，保证不为null
                 const position = lastCursorPositionRef.current
                   ? {
                       x: lastCursorPositionRef.current.x,
-                      y: lastCursorPositionRef.current.y
+                      y: lastCursorPositionRef.current.y,
                     }
                   : undefined;
 
@@ -1463,7 +1611,7 @@ export const Canvas: React.FC<CanvasProps> = ({
                   e.target.result as string,
                   blob.type,
                   `pasted-image-${new Date().toISOString().slice(0, 10)}`,
-                  position
+                  position,
                 );
               }
             };
@@ -1479,7 +1627,7 @@ export const Canvas: React.FC<CanvasProps> = ({
       dataURL: string,
       fileType: string,
       fileName: string,
-      position?: { x: number; y: number }
+      position?: { x: number; y: number },
     ) => {
       // 创建图像对象以获取尺寸
       const img = new Image();
@@ -1501,7 +1649,8 @@ export const Canvas: React.FC<CanvasProps> = ({
         }
 
         // 确定图像放置位置
-        let x, y;
+        let x: number;
+        let y: number;
 
         if (position) {
           // 如果提供了特定位置，使用该位置
@@ -1532,7 +1681,7 @@ export const Canvas: React.FC<CanvasProps> = ({
           imgHeight,
           dataURL,
           fileType,
-          fileName
+          fileName,
         );
 
         // 添加元素到画布
@@ -1552,7 +1701,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     // 注册事件监听器
     document.addEventListener(
       'image-upload',
-      handleImageUpload as EventListener
+      handleImageUpload as EventListener,
     );
     document.addEventListener('image-paste', handleImagePaste as EventListener);
     document.addEventListener('paste', handlePaste);
@@ -1561,11 +1710,11 @@ export const Canvas: React.FC<CanvasProps> = ({
     return () => {
       document.removeEventListener(
         'image-upload',
-        handleImageUpload as EventListener
+        handleImageUpload as EventListener,
       );
       document.removeEventListener(
         'image-paste',
-        handleImagePaste as EventListener
+        handleImagePaste as EventListener,
       );
       document.removeEventListener('paste', handlePaste);
     };
@@ -1576,7 +1725,11 @@ export const Canvas: React.FC<CanvasProps> = ({
     scrollY,
     zoom.value,
     addElement,
-    setSelectedElementIds
+    setSelectedElementIds,
+    contextMenu.canvasCoords.x,
+    contextMenu.isOpen,
+    contextMenu.canvasCoords.y,
+    contextMenu.canvasCoords,
   ]);
 
   useEffect(() => {
@@ -1594,17 +1747,24 @@ export const Canvas: React.FC<CanvasProps> = ({
     return () => {
       document.removeEventListener('reset-drag-state', handleResetDragState);
     };
-  }, []);
+  }, [
+    setSelectionBox,
+    setPanInfo,
+    stopRecordingHistory,
+    setResizeInfo,
+    setDragInfo,
+  ]);
 
   return (
     <div
+      ref={canvasSurfaceRef}
       style={{
         position: 'relative',
         width: '100%',
         height: '100%',
         overflow: 'hidden',
-        backgroundColor: viewBackgroundColor,
-        touchAction: 'none' // 阻止浏览器处理触摸事件
+        backgroundColor: resolveCanvasBackground(viewBackgroundColor),
+        touchAction: 'none', // 阻止浏览器处理触摸事件
       }}
     >
       <Toolbar
@@ -1629,13 +1789,12 @@ export const Canvas: React.FC<CanvasProps> = ({
         width={width}
         height={height}
         style={{
-          cursor: getCursorStyle()
+          cursor: getCursorStyle(),
         }}
         onContextMenu={handleContextMenu}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
-        onWheel={handleWheel}
         onDoubleClick={handleDoubleClick}
       />
 
@@ -1653,7 +1812,7 @@ export const Canvas: React.FC<CanvasProps> = ({
       {editingText && (
         <TextEditor
           editingText={editingText}
-          canvasRef={canvasRef as any}
+          canvasRef={canvasRef}
           handleTextInputChange={handleTextInputChange}
           handleTextInputBlur={handleTextInputBlur}
           handleTextInputKeyDown={handleTextInputKeyDown}
@@ -1698,6 +1857,15 @@ export const Canvas: React.FC<CanvasProps> = ({
         />
       )}
 
+      {/* 缩放控件 */}
+      <ZoomControl getViewport={getViewportSize} />
+
+      {/* 快捷键说明 */}
+      <ShortcutHelp
+        open={showShortcuts}
+        onClose={() => setShowShortcuts(false)}
+      />
+
       {/* 添加上下文菜单 */}
       <ContextMenu
         isOpen={contextMenu.isOpen}
@@ -1706,11 +1874,39 @@ export const Canvas: React.FC<CanvasProps> = ({
         canvasCoords={contextMenu.canvasCoords}
       />
 
+      {/* AI 逐帧绘制：笔尖与播放面板 */}
+      {framePlayback.hasSession && (
+        <PenOverlay
+          pen={framePlayback.pen}
+          zoom={zoom.value}
+          scrollX={scrollX}
+          scrollY={scrollY}
+          label={framePlayback.state.actionText || undefined}
+        />
+      )}
+      {framePlayback.hasSession && (
+        <PlaybackPanel
+          plan={framePlayback.plan}
+          state={framePlayback.state}
+          isLoading={framePlayback.isLoading}
+          onPlay={framePlayback.play}
+          onPause={framePlayback.pause}
+          onNext={framePlayback.next}
+          onSpeedChange={framePlayback.setSpeed}
+          onCancel={framePlayback.cancel}
+          onRollback={framePlayback.rollback}
+          onCommit={framePlayback.commit}
+          onClose={framePlayback.close}
+        />
+      )}
+
       <AIDialog
         open={showAIDialog}
         onClose={() => setShowAIDialog(false)}
         collaborationSession={collaborationSession}
         collaborationService={collaborationService}
+        onStartFrameByFrame={(prompt) => framePlayback.start(prompt)}
+        frameError={framePlayback.error}
       />
     </div>
   );

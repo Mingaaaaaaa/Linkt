@@ -1,10 +1,10 @@
-import React from 'react';
-import { ExcalidrawElement, ExcalidrawTextElement } from '../../types';
+import type React from 'react';
+import type { ExcalidrawElement, ExcalidrawTextElement } from '../../types';
+import { AlignmentSection } from './StylePanelSections/AlignmentSection';
 import { ColorSection } from './StylePanelSections/ColorSection';
+import { OpacitySection } from './StylePanelSections/OpacitySection';
 import { StrokeSection } from './StylePanelSections/StrokeSection';
 import { TextSection } from './StylePanelSections/TextSection';
-import { AlignmentSection } from './StylePanelSections/AlignmentSection';
-import { OpacitySection } from './StylePanelSections/OpacitySection';
 import './StylePanel.css';
 
 interface StylePanelProps {
@@ -18,10 +18,10 @@ interface StylePanelProps {
 
 export const StylePanel: React.FC<StylePanelProps> = ({
   selectedElements,
-  position = { x: 20, y: 80 },
+  position = { x: 16, y: 76 },
   updateElement,
   startRecordingHistory,
-  stopRecordingHistory
+  stopRecordingHistory,
 }) => {
   // 所选元素的类型
   const hasTextElement = selectedElements.some((el) => el.type === 'text');
@@ -43,7 +43,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
   // 处理颜色变更
   const handleColorChange = (
     colorType: 'strokeColor' | 'backgroundColor',
-    color: string
+    color: string,
   ) => {
     handleStyleChangeStart();
 
@@ -70,7 +70,9 @@ export const StylePanel: React.FC<StylePanelProps> = ({
     handleStyleChangeStart();
 
     selectedElements.forEach((element) => {
-      updateElement(element.id, { fillStyle: style as any });
+      updateElement(element.id, {
+        fillStyle: style as ExcalidrawElement['fillStyle'],
+      });
     });
 
     handleStyleChangeEnd();
@@ -98,7 +100,10 @@ export const StylePanel: React.FC<StylePanelProps> = ({
   };
 
   // 处理文本属性变更
-  const handleTextChange = (property: string, value: any) => {
+  const handleTextChange = (
+    property: 'fontSize' | 'fontFamily' | 'textAlign',
+    value: number | string,
+  ) => {
     handleStyleChangeStart();
 
     selectedElements.forEach((element) => {
@@ -152,24 +157,11 @@ export const StylePanel: React.FC<StylePanelProps> = ({
   };
 
   return (
-    <div
-      className='style-panel'
-      style={{
-        position: 'absolute',
-        left: position.x,
-        top: position.y,
-        width: '240px',
-        backgroundColor: '#fff',
-        borderRadius: '8px',
-        boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
-        padding: '16px',
-        zIndex: 10,
-        overflow: 'auto',
-        maxHeight: '80vh',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '10px'
-      }}
+    <aside
+      className="style-panel"
+      data-lk-floating
+      aria-label="样式设置"
+      style={{ left: position.x, top: position.y }}
     >
       {commonStyle && (
         <>
@@ -221,7 +213,7 @@ export const StylePanel: React.FC<StylePanelProps> = ({
           )}
         </>
       )}
-    </div>
+    </aside>
   );
 };
 
@@ -230,16 +222,16 @@ function getCommonStyle(selectedElements: ExcalidrawElement[]) {
   if (selectedElements.length === 0) return null;
 
   const firstElement = selectedElements[0];
-  let commonStyle = {
+  const commonStyle = {
     strokeColor: firstElement.strokeColor,
     backgroundColor: firstElement.backgroundColor,
     strokeWidth: firstElement.strokeWidth,
     fillStyle: firstElement.fillStyle,
     roughness: firstElement.roughness,
     opacity: firstElement.opacity || 100,
-    fontSize: (firstElement as any).fontSize,
-    fontFamily: (firstElement as any).fontFamily,
-    textAlign: (firstElement as any).textAlign
+    fontSize: (firstElement as ExcalidrawTextElement).fontSize,
+    fontFamily: (firstElement as ExcalidrawTextElement).fontFamily,
+    textAlign: (firstElement as ExcalidrawTextElement).textAlign,
   };
 
   // 检查所有选中元素是否共享相同的样式
@@ -252,7 +244,8 @@ function getCommonStyle(selectedElements: ExcalidrawElement[]) {
     if (element.strokeWidth !== commonStyle.strokeWidth)
       commonStyle.strokeWidth = 0;
     if (element.fillStyle !== commonStyle.fillStyle)
-      commonStyle.fillStyle = undefined as any;
+      commonStyle.fillStyle =
+        undefined as unknown as ExcalidrawElement['fillStyle'];
     if (element.roughness !== commonStyle.roughness) commonStyle.roughness = 0;
     if (element.opacity !== commonStyle.opacity) commonStyle.opacity = 0;
 

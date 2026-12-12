@@ -1,16 +1,15 @@
-import React, { useState, useEffect } from 'react';
-import { Canvas } from './Canvas';
-import { Toolbar } from './Toolbar';
-import { Device } from './types';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  type CollaborationSession,
   collaborationService,
-  CollaborationSession
 } from '../services/CollaborationService';
+import { Canvas } from './Canvas';
+import type { Device } from './types';
 
 // 创建上下文
 export const DeviceContext = React.createContext<Device>({
   isMobile: false,
-  isTouchScreen: false
+  isTouchScreen: false,
 });
 
 export const useDevice = () => React.useContext<Device>(DeviceContext);
@@ -18,12 +17,12 @@ export const useDevice = () => React.useContext<Device>(DeviceContext);
 export const CanvasApp: React.FC = () => {
   const [dimensions, setDimensions] = useState({
     width: window.innerWidth,
-    height: window.innerHeight // 不再减去工具栏高度
+    height: window.innerHeight, // 不再减去工具栏高度
   });
 
   const [device, setDevice] = useState<Device>({
     isMobile: window.innerWidth < 640,
-    isTouchScreen: 'ontouchstart' in window
+    isTouchScreen: 'ontouchstart' in window,
   });
 
   // 从Canvas组件获取协同会话状态和对话框打开函数
@@ -35,9 +34,13 @@ export const CanvasApp: React.FC = () => {
   const handleOpenCollaborationDialog = () => {
     setShowCollaborationDialog(true);
   };
+  const openCollaborationDialogRef = useRef(handleOpenCollaborationDialog);
+  openCollaborationDialogRef.current = handleOpenCollaborationDialog;
 
   // 获取协同会话状态的回调
-  const handleCollaborationSessionChange = (session: any) => {
+  const handleCollaborationSessionChange = (
+    session: CollaborationSession | null | undefined,
+  ) => {
     setCollaborationSession(session);
   };
 
@@ -45,19 +48,19 @@ export const CanvasApp: React.FC = () => {
     const handleResize = () => {
       setDimensions({
         width: window.innerWidth,
-        height: window.innerHeight // 不再减去工具栏高度
+        height: window.innerHeight, // 不再减去工具栏高度
       });
       setDevice({
         isMobile: window.innerWidth < 640,
-        isTouchScreen: 'ontouchstart' in window
+        isTouchScreen: 'ontouchstart' in window,
       });
     };
 
     // 添加 Ctrl+Shift+C 快捷键打开协同编辑对话框
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'C') {
-        // 直接调用打开对话框函数
-        handleOpenCollaborationDialog();
+        // 通过 ref 调用最新实现，effect 只需注册一次
+        openCollaborationDialogRef.current();
       }
     };
 
@@ -83,10 +86,6 @@ export const CanvasApp: React.FC = () => {
       <div
         style={{ position: 'relative', height: '100vh', overflow: 'hidden' }}
       >
-        <Toolbar
-          onOpenCollaborationDialog={handleOpenCollaborationDialog}
-          collaborationSession={collaborationSession}
-        />
         <Canvas
           width={dimensions.width}
           height={dimensions.height}

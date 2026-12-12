@@ -1,38 +1,78 @@
-import React, { useRef, useState } from 'react';
-import { ToolType } from './types';
+import type React from 'react';
+import { useRef, useState } from 'react';
+import type { CollaborationSession } from '../services/CollaborationService';
 import { useCanvasStore } from '../store';
+import { SparklesIcon } from '../ui/icons';
 import {
-  Tooltip,
+  CollaborationButton,
   MainMenu,
+  Tooltip,
   UndoRedoButtons,
-  CollaborationButton
 } from './components';
-import { CollaborationSession } from '../services/CollaborationService';
-
 import {
-  SelectionIcon,
-  RectangleIcon,
-  EllipseIcon,
-  LineIcon,
   ArrowIcon,
-  TextIcon,
+  EllipseIcon,
+  EraserIcon,
   FreeDrawIcon,
   HandIcon,
-  EraserIcon,
+  ImageIcon,
+  LineIcon,
   MenuIcon,
-  ImageIcon
+  RectangleIcon,
+  SelectionIcon,
+  TextIcon,
 } from './components/Icons';
+import type { ToolType } from './types';
+import './Toolbar.css';
 
 interface ToolbarProps {
   onOpenCollaborationDialog?: () => void;
   collaborationSession?: CollaborationSession | null;
   onOpenAIDialog?: () => void;
+  /** 主菜单按钮锚点（供画布层渲染菜单） */
+  menuAnchor?: (el: HTMLElement | null) => void;
 }
+
+interface ToolDef {
+  name: ToolType;
+  title: string;
+  icon: React.ComponentType<{ size?: number; color?: string }>;
+}
+
+/** 工具按语义分组，组间用细分隔线隔开 */
+const TOOL_GROUPS: { id: string; tools: ToolDef[] }[] = [
+  {
+    id: 'navigate',
+    tools: [
+      { name: 'selection', title: '选择 (V)', icon: SelectionIcon },
+      { name: 'hand', title: '平移 (H)', icon: HandIcon },
+    ],
+  },
+  {
+    id: 'shapes',
+    tools: [
+      { name: 'rectangle', title: '矩形 (R)', icon: RectangleIcon },
+      { name: 'ellipse', title: '椭圆 (O)', icon: EllipseIcon },
+      { name: 'line', title: '直线 (L)', icon: LineIcon },
+      { name: 'arrow', title: '箭头 (A)', icon: ArrowIcon },
+    ],
+  },
+  {
+    id: 'draw',
+    tools: [
+      { name: 'text', title: '文本 (T)', icon: TextIcon },
+      { name: 'freeDraw', title: '自由绘制 (P)', icon: FreeDrawIcon },
+      { name: 'image', title: '插入图片 (I)', icon: ImageIcon },
+      { name: 'eraser', title: '橡皮擦 (E)', icon: EraserIcon },
+    ],
+  },
+];
 
 export const Toolbar: React.FC<ToolbarProps> = ({
   onOpenCollaborationDialog,
   collaborationSession,
-  onOpenAIDialog
+  onOpenAIDialog,
+  menuAnchor,
 }) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -43,22 +83,19 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   const showGrid = useCanvasStore((state) => state.showGrid);
   const setShowGrid = useCanvasStore((state) => state.setShowGrid);
   const viewBackgroundColor = useCanvasStore(
-    (state) => state.viewBackgroundColor
+    (state) => state.viewBackgroundColor,
   );
   const setViewBackgroundColor = useCanvasStore(
-    (state) => state.setViewBackgroundColor
+    (state) => state.setViewBackgroundColor,
   );
 
   const handleToolSelect = (tool: ToolType) => {
     setCurrentTool(tool);
 
-    // 如果选择了图片工具，触发文件选择框
+    // 选择图片工具时直接打开文件选择框
     if (tool === 'image' && fileInputRef.current) {
       fileInputRef.current.click();
-      // 选择文件后重置为选择工具
-      setTimeout(() => {
-        setCurrentTool('selection');
-      }, 100);
+      setTimeout(() => setCurrentTool('selection'), 100);
     }
   };
 
@@ -70,161 +107,123 @@ export const Toolbar: React.FC<ToolbarProps> = ({
     const reader = new FileReader();
 
     reader.onload = (event) => {
-      if (event.target && event.target.result) {
-        // 创建并触发自定义事件
-        const imageLoadEvent = new CustomEvent('image-upload', {
-          detail: {
-            dataURL: event.target.result,
-            fileName: file.name,
-            fileType: file.type
-          }
-        });
-        document.dispatchEvent(imageLoadEvent);
+      if (event.target?.result) {
+        document.dispatchEvent(
+          new CustomEvent('image-upload', {
+            detail: {
+              dataURL: event.target.result,
+              fileName: file.name,
+              fileType: file.type,
+            },
+          }),
+        );
       }
     };
 
     reader.readAsDataURL(file);
-
-    // 重置input，以便可以再次选择相同的文件
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
+
+  const [menuAnchorElement, setMenuAnchorElement] =
+    useState<HTMLElement | null>(null);
 
   const toggleMenu = () => {
-    setIsMenuOpen(!isMenuOpen);
+    setIsMenuOpen((open) => {
+      const next = !open;
+      if (next) {
+        setMenuAnchorElement(menuButtonRef.current);
+        menuAnchor?.(menuButtonRef.current);
+      }
+      return next;
+    });
   };
-
-  const handleToggleGrid = () => {
-    setShowGrid(!showGrid);
-  };
-
-  const handleChangeBackgroundColor = (color: string) => {
-    setViewBackgroundColor(color);
-  };
-
-  const tools = [
-    { name: 'hand', title: '平移 (H)', icon: HandIcon },
-    { name: 'selection', title: '选择 (V)', icon: SelectionIcon },
-    { name: 'rectangle', title: '矩形 (R)', icon: RectangleIcon },
-    { name: 'ellipse', title: '椭圆 (O)', icon: EllipseIcon },
-    { name: 'line', title: '直线 (L)', icon: LineIcon },
-    { name: 'arrow', title: '箭头 (A)', icon: ArrowIcon },
-    { name: 'text', title: '文本 (T)', icon: TextIcon },
-    { name: 'freeDraw', title: '自由绘制 (P)', icon: FreeDrawIcon },
-    { name: 'image', title: '插入图片 (I)', icon: ImageIcon },
-    { name: 'eraser', title: '橡皮擦 (E)', icon: EraserIcon }
-  ];
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        padding: '8px 16px',
-        width: '100%',
-        position: 'fixed',
-        top: 0,
-        left: 0,
-        zIndex: 1000
-      }}
-    >
-      <button
-        ref={menuButtonRef}
-        onClick={toggleMenu}
-        style={{
-          margin: '8px',
-          border: '1px solid #ddd',
-          background: '#fff',
-          borderRadius: '4px',
-          cursor: 'pointer',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center'
-        }}
-      >
-        <MenuIcon size={20} color='#666' />
-      </button>
-
+    <>
       <input
-        type='file'
+        type="file"
         ref={fileInputRef}
         style={{ display: 'none' }}
-        accept='image/*'
+        accept="image/*"
         onChange={handleImageUpload}
       />
 
       <MainMenu
         isOpen={isMenuOpen}
-        onClose={() => setIsMenuOpen(false)}
-        anchorEl={menuButtonRef.current}
+        onClose={() => {
+          setIsMenuOpen(false);
+          menuAnchor?.(null);
+        }}
+        anchorEl={menuAnchor ? menuAnchorElement : menuButtonRef.current}
         showGrid={showGrid}
-        onToggleGrid={handleToggleGrid}
+        onToggleGrid={() => setShowGrid(!showGrid)}
         viewBackgroundColor={viewBackgroundColor}
-        onChangeBackgroundColor={handleChangeBackgroundColor}
+        onChangeBackgroundColor={setViewBackgroundColor}
       />
 
-      <div
-        style={{
-          display: 'flex',
-          gap: '8px',
-          border: '1px solid #ddd',
-          padding: '8px',
-          borderRadius: '8px',
-          backgroundColor: 'rgba(255, 255, 255, 0.8)'
-        }}
-      >
-        <UndoRedoButtons className='undo-redo-buttons' />
-
-        {tools.map((tool) => {
-          const Icon = tool.icon;
-          const isSelected = currentTool === tool.name;
-
-          return (
-            <Tooltip key={tool.name} text={tool.title}>
-              <button
-                onClick={() => handleToolSelect(tool.name as ToolType)}
-                style={{
-                  padding: '8px',
-                  background: isSelected ? '#e0dfff' : 'transparent',
-                  border: isSelected
-                    ? '1px solid rgb(190, 189, 255)'
-                    : '1px solid transparent',
-                  borderRadius: '4px',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center'
-                }}
-              >
-                <Icon size={20} color={isSelected ? '#4040ff' : '#666'} />
-              </button>
-            </Tooltip>
-          );
-        })}
-        <button
-          onClick={onOpenAIDialog}
-          style={{
-            marginLeft: '8px',
-            padding: '8px',
-            backgroundColor: 'transparent',
-            border: 'none',
-            borderRadius: '4px',
-            cursor: 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center'
-          }}
-          title='AI 助手'
-        >
-          AI
-        </button>
+      <div className="lk-toolbar lk-toolbar-left">
+        <div className="lk-toolbar-pill">
+          <Tooltip text="主菜单">
+            <button
+              ref={menuButtonRef}
+              type="button"
+              className="lk-icon-btn"
+              onClick={toggleMenu}
+              aria-label="主菜单"
+              aria-expanded={isMenuOpen}
+            >
+              <MenuIcon size={19} />
+            </button>
+          </Tooltip>
+          <span className="lk-toolbar-divider" />
+          <UndoRedoButtons />
+        </div>
       </div>
 
-      <CollaborationButton
-        onOpenDialog={onOpenCollaborationDialog}
-        collaborationSession={collaborationSession}
-      />
-    </div>
+      <div className="lk-toolbar lk-toolbar-center">
+        <div className="lk-toolbar-pill lk-tool-group">
+          {TOOL_GROUPS.map((group, index) => (
+            <div key={group.id} className="lk-tool-cluster">
+              {index > 0 ? <span className="lk-toolbar-divider" /> : null}
+              {group.tools.map((tool) => {
+                const Icon = tool.icon;
+                const isSelected = currentTool === tool.name;
+                return (
+                  <Tooltip key={tool.name} text={tool.title}>
+                    <button
+                      type="button"
+                      className="lk-icon-btn"
+                      aria-pressed={isSelected}
+                      aria-label={tool.title}
+                      onClick={() => handleToolSelect(tool.name)}
+                    >
+                      <Icon size={19} />
+                    </button>
+                  </Tooltip>
+                );
+              })}
+            </div>
+          ))}
+          <span className="lk-toolbar-divider" />
+          <Tooltip text="AI 助手">
+            <button
+              type="button"
+              className="lk-icon-btn lk-icon-btn-ai"
+              onClick={onOpenAIDialog}
+              aria-label="AI 助手"
+            >
+              <SparklesIcon size={19} />
+            </button>
+          </Tooltip>
+        </div>
+      </div>
+
+      <div className="lk-toolbar lk-toolbar-right">
+        <CollaborationButton
+          onOpenDialog={onOpenCollaborationDialog}
+          collaborationSession={collaborationSession}
+        />
+      </div>
+    </>
   );
 };

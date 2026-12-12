@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import type React from 'react';
+import { useEffect, useState } from 'react';
 import {
-  collaborationService,
   CollaborationEvent,
-  CollaborationSession,
-  CollaborationUser
+  type CollaborationSession,
+  collaborationService,
 } from '../../services/CollaborationService';
+import { Modal } from '../../ui/Modal';
 
 interface CollaborationDialogProps {
   onClose: () => void;
@@ -13,12 +14,12 @@ interface CollaborationDialogProps {
 
 export const CollaborationDialog: React.FC<CollaborationDialogProps> = ({
   onClose,
-  onJoinRoom
+  onJoinRoom,
 }) => {
   const [serverUrl, setServerUrl] = useState<string>('https://localhost:3000/');
   const [roomId, setRoomId] = useState<string>('');
   const [username, setUsername] = useState<string>(
-    `用户_${Math.floor(Math.random() * 1000)}`
+    `用户_${Math.floor(Math.random() * 1000)}`,
   );
   const [isConnecting, setIsConnecting] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,12 +65,12 @@ export const CollaborationDialog: React.FC<CollaborationDialogProps> = ({
       collaborationService.off(CollaborationEvent.CONNECT, handleConnected);
       collaborationService.off(
         CollaborationEvent.DISCONNECT,
-        handleDisconnected
+        handleDisconnected,
       );
       collaborationService.off(CollaborationEvent.ERROR, handleError);
       collaborationService.off(CollaborationEvent.JOIN_ROOM, handleJoinRoom);
     };
-  }, [serverUrl, onJoinRoom]);
+  }, [onJoinRoom]);
 
   const handleConnect = () => {
     setConnectionStatus('connecting');
@@ -100,204 +101,113 @@ export const CollaborationDialog: React.FC<CollaborationDialogProps> = ({
     setRoomId(newRoomId);
   };
 
+  const statusText =
+    connectionStatus === 'connected'
+      ? '已连接'
+      : connectionStatus === 'connecting'
+        ? '连接中…'
+        : '未连接';
+  const statusClass =
+    connectionStatus === 'connected'
+      ? 'lk-status-live'
+      : connectionStatus === 'connecting'
+        ? 'lk-status-pending'
+        : 'lk-status-off';
+
+  const connected = connectionStatus === 'connected';
+
   return (
-    <div
-      className='collaboration-dialog'
-      style={{
-        position: 'absolute',
-        top: '50%',
-        left: '50%',
-        transform: 'translate(-50%, -50%)',
-        backgroundColor: 'white',
-        padding: '20px',
-        borderRadius: '8px',
-        boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
-        width: '400px',
-        zIndex: 1000
-      }}
-    >
-      <h2 style={{ margin: '0 0 20px' }}>协同编辑</h2>
-
-      <div style={{ marginBottom: '20px' }}>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            marginBottom: '10px'
-          }}
-        >
-          <span>连接状态: </span>
-          <span
-            style={{
-              marginLeft: '8px',
-              color:
-                connectionStatus === 'connected'
-                  ? 'green'
-                  : connectionStatus === 'connecting'
-                  ? 'orange'
-                  : 'red',
-              fontWeight: 'bold'
-            }}
-          >
-            {connectionStatus === 'connected'
-              ? '已连接'
-              : connectionStatus === 'connecting'
-              ? '连接中...'
-              : '未连接'}
-          </span>
-        </div>
-
-        {transport && (
-          <div style={{ marginBottom: '10px' }}>
-            <span>传输方式: </span>
-            <span style={{ fontWeight: 'bold', marginLeft: '8px' }}>
-              {transport}
-            </span>
-          </div>
-        )}
-      </div>
-
-      <div style={{ marginBottom: '15px' }}>
-        <label style={{ display: 'block', marginBottom: '5px' }}>
-          服务器地址
-        </label>
-        <input
-          type='text'
-          value={serverUrl}
-          onChange={(e) => setServerUrl(e.target.value)}
-          placeholder='输入服务器地址'
-          style={{
-            width: '100%',
-            padding: '8px',
-            borderRadius: '4px',
-            border: '1px solid #ccc'
-          }}
-          disabled={connectionStatus === 'connecting'}
-        />
-      </div>
-
-      {connectionStatus === 'disconnected' && (
-        <button
-          onClick={handleConnect}
-          style={{
-            backgroundColor: '#4CAF50',
-            color: 'white',
-            border: 'none',
-            padding: '10px 15px',
-            borderRadius: '4px',
-            cursor: 'pointer',
-            display: 'block',
-            width: '100%',
-            marginBottom: '15px'
-          }}
-        >
-          连接服务器
-        </button>
-      )}
-
-      <div style={{ marginBottom: '15px' }}>
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            marginBottom: '5px'
-          }}
-        >
-          <label>房间ID</label>
+    <Modal
+      open
+      onClose={onClose}
+      title="协同编辑"
+      width={440}
+      footer={
+        <>
           <button
-            onClick={handleCreateRoom}
-            style={{
-              backgroundColor: '#2196F3',
-              color: 'white',
-              border: 'none',
-              padding: '5px 10px',
-              borderRadius: '4px',
-              cursor: 'pointer',
-              fontSize: '12px'
-            }}
-            disabled={connectionStatus !== 'connected'}
+            type="button"
+            className="lk-btn"
+            onClick={onClose}
+            disabled={isConnecting}
           >
-            创建房间
+            取消
           </button>
+          <button
+            type="button"
+            className="lk-btn lk-btn-primary"
+            onClick={handleJoinClick}
+            disabled={!connected || isConnecting}
+          >
+            {isConnecting ? '加入中…' : '加入房间'}
+          </button>
+        </>
+      }
+    >
+      <div className="lk-collab-dialog">
+        <div className={`lk-status-row`}>
+          <span className="lk-status-dot" />
+          <span className={statusClass}>{statusText}</span>
+          {transport ? <span className="lk-chip">{transport}</span> : null}
+          {!connected ? (
+            <button
+              type="button"
+              className="lk-btn lk-btn-primary lk-btn-sm lk-push-right"
+              onClick={handleConnect}
+              disabled={connectionStatus === 'connecting'}
+            >
+              连接服务器
+            </button>
+          ) : null}
         </div>
-        <input
-          type='text'
-          value={roomId}
-          onChange={(e) => setRoomId(e.target.value)}
-          placeholder='输入房间ID或创建新房间'
-          style={{
-            width: '100%',
-            padding: '8px',
-            borderRadius: '4px',
-            border: '1px solid #ccc'
-          }}
-          disabled={connectionStatus !== 'connected'}
-        />
-      </div>
 
-      <div style={{ marginBottom: '20px' }}>
-        <label style={{ display: 'block', marginBottom: '5px' }}>用户名</label>
-        <input
-          type='text'
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-          placeholder='输入您的名称'
-          style={{
-            width: '100%',
-            padding: '8px',
-            borderRadius: '4px',
-            border: '1px solid #ccc'
-          }}
-          disabled={connectionStatus !== 'connected'}
-        />
-      </div>
+        <label className="lk-field">
+          <span className="lk-label">服务器地址</span>
+          <input
+            className="lk-input"
+            type="text"
+            value={serverUrl}
+            onChange={(e) => setServerUrl(e.target.value)}
+            placeholder="输入服务器地址"
+            disabled={connectionStatus === 'connecting'}
+          />
+        </label>
 
-      {error && (
-        <div
-          style={{
-            backgroundColor: '#ffebee',
-            color: '#c62828',
-            padding: '10px',
-            borderRadius: '4px',
-            marginBottom: '15px'
-          }}
-        >
-          {error}
-        </div>
-      )}
+        <label className="lk-field">
+          <span className="lk-label">房间 ID</span>
+          <div className="lk-input-group">
+            <input
+              className="lk-input"
+              type="text"
+              value={roomId}
+              onChange={(e) => setRoomId(e.target.value)}
+              placeholder="输入房间 ID 或创建新房间"
+              disabled={!connected}
+            />
+            <button
+              type="button"
+              className="lk-btn"
+              onClick={handleCreateRoom}
+              disabled={!connected}
+            >
+              新建
+            </button>
+          </div>
+        </label>
 
-      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-        <button
-          onClick={onClose}
-          style={{
-            backgroundColor: '#f5f5f5',
-            color: '#333',
-            border: '1px solid #ccc',
-            padding: '10px 15px',
-            borderRadius: '4px',
-            cursor: 'pointer'
-          }}
-          disabled={isConnecting}
-        >
-          取消
-        </button>
-        <button
-          onClick={handleJoinClick}
-          style={{
-            backgroundColor: '#4CAF50',
-            color: 'white',
-            border: 'none',
-            padding: '10px 15px',
-            borderRadius: '4px',
-            cursor: 'pointer',
-            opacity: connectionStatus !== 'connected' ? 0.5 : 1
-          }}
-          disabled={connectionStatus !== 'connected' || isConnecting}
-        >
-          {isConnecting ? '加入中...' : '加入房间'}
-        </button>
+        <label className="lk-field">
+          <span className="lk-label">用户名</span>
+          <input
+            className="lk-input"
+            type="text"
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            placeholder="其他人会看到这个名称"
+            disabled={!connected}
+          />
+        </label>
+
+        {error && <div className="lk-alert lk-alert-danger">{error}</div>}
       </div>
-    </div>
+    </Modal>
   );
 };

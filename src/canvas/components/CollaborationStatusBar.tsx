@@ -1,5 +1,6 @@
-import React, { useRef, useState } from 'react';
-import { CollaborationSession } from '../../services/CollaborationService';
+import type React from 'react';
+import { useRef, useState } from 'react';
+import type { CollaborationSession } from '../../services/CollaborationService';
 import { CollaboratorsList } from './CollaboratorsList';
 
 interface CollaborationStatusBarProps {
@@ -9,7 +10,7 @@ interface CollaborationStatusBarProps {
 
 export const CollaborationStatusBar: React.FC<CollaborationStatusBarProps> = ({
   session,
-  onLeaveRoom
+  onLeaveRoom,
 }) => {
   const [showCollaborators, setShowCollaborators] = useState(false);
   const collaboratorsButtonRef = useRef<HTMLButtonElement>(null);
@@ -32,16 +33,16 @@ export const CollaborationStatusBar: React.FC<CollaborationStatusBarProps> = ({
         display: 'flex',
         alignItems: 'center',
         boxShadow: '0 2px 8px rgba(0, 0, 0, 0.1)',
-        zIndex: 100
+        zIndex: 100,
       }}
     >
       <div
         style={{
-          backgroundColor: '#4CAF50',
+          backgroundColor: 'var(--lk-success)',
           width: '8px',
           height: '8px',
           borderRadius: '50%',
-          marginRight: '8px'
+          marginRight: '8px',
         }}
       />
 
@@ -49,24 +50,25 @@ export const CollaborationStatusBar: React.FC<CollaborationStatusBarProps> = ({
         <div style={{ fontSize: '12px', fontWeight: 'bold' }}>
           协同编辑中: {session.roomId}
         </div>
-        <div style={{ fontSize: '11px', color: '#666' }}>
+        <div style={{ fontSize: '11px', color: 'var(--lk-text-secondary)' }}>
           {session.connectedUsers.length} 位用户在线
         </div>
       </div>
 
       <div style={{ position: 'relative' }}>
         <button
+          type="button"
           ref={collaboratorsButtonRef}
           onClick={toggleCollaboratorsList}
           style={{
             background: 'none',
-            border: '1px solid #ccc',
+            border: '1px solid var(--lk-border-strong)',
             borderRadius: '4px',
             padding: '3px 8px',
             fontSize: '12px',
             marginRight: '8px',
             cursor: 'pointer',
-            position: 'relative'
+            position: 'relative',
           }}
         >
           查看协作者
@@ -75,22 +77,25 @@ export const CollaborationStatusBar: React.FC<CollaborationStatusBarProps> = ({
         <CollaboratorsList
           users={session.connectedUsers}
           currentUserId={session.userId}
-          triggerRef={collaboratorsButtonRef as React.RefObject<HTMLButtonElement>}
+          triggerRef={
+            collaboratorsButtonRef as React.RefObject<HTMLButtonElement>
+          }
           isOpen={showCollaborators}
           onClose={() => setShowCollaborators(false)}
         />
       </div>
 
       <button
+        type="button"
         onClick={onLeaveRoom}
         style={{
           background: 'none',
-          border: '1px solid #f44336',
-          color: '#f44336',
+          border: '1px solid var(--lk-danger)',
+          color: 'var(--lk-danger)',
           borderRadius: '4px',
           padding: '3px 8px',
           fontSize: '12px',
-          cursor: 'pointer'
+          cursor: 'pointer',
         }}
       >
         退出

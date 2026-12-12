@@ -1,8 +1,15 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { useCanvasStore } from '../../store';
-import { copySelectedToPNG, copySelectedToSVG } from '../utils/exportUtils';
 import { createRandomId } from '../ElementUtils';
-import { NonDeletedExcalidrawElement } from '../types';
+import type { ExcalidrawElement, NonDeletedExcalidrawElement } from '../types';
+
+/** 粘贴时带相对偏移的元素副本 */
+type CopyableElement = ExcalidrawElement & {
+  _offsetX: number;
+  _offsetY: number;
+};
+
+import { copySelectedToPNG, copySelectedToSVG } from '../utils/exportUtils';
 
 interface ContextMenuProps {
   isOpen: boolean;
@@ -15,27 +22,38 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   isOpen,
   onClose,
   position,
-  canvasCoords
+  canvasCoords,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
 
   // 从 store 获取必要的 state 和方法
   const selectedElementIds = useCanvasStore(
-    (state) => state.selectedElementIds
+    (state) => state.selectedElementIds,
   );
   const getElements = useCanvasStore((state) => state.getElements);
   const addElement = useCanvasStore((state) => state.addElement);
   const deleteElement = useCanvasStore((state) => state.deleteElement);
   const setSelectedElementIds = useCanvasStore(
-    (state) => state.setSelectedElementIds
+    (state) => state.setSelectedElementIds,
   );
   const viewBackgroundColor = useCanvasStore(
-    (state) => state.viewBackgroundColor
+    (state) => state.viewBackgroundColor,
   );
   const zoom = useCanvasStore((state) => state.zoom);
 
   // 复制操作的状态管理
-  const [copiedElements, setCopiedElements] = React.useState<any[]>([]);
+  const [copiedElements, setCopiedElements] = React.useState<CopyableElement[]>(
+    [],
+  );
+
+  // 关闭菜单时取消选中状态
+  const handleCloseMenu = useCallback(() => {
+    setSelectedElementIds({});
+    // 重置所有可能的拖拽状态
+    const event = new CustomEvent('reset-drag-state', {});
+    document.dispatchEvent(event);
+    onClose();
+  }, [onClose, setSelectedElementIds]);
 
   // 点击外部关闭菜单
   useEffect(() => {
@@ -49,31 +67,35 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
     };
-  }, [onClose]);
+  }, [handleCloseMenu]);
 
   // 处理复制操作
   const handleCopy = () => {
     if (Object.keys(selectedElementIds).length > 0 && getElements) {
       const elements = getElements();
       const selectedElements = elements.filter(
-        (element) => selectedElementIds[element.id]
+        (element) => selectedElementIds[element.id],
       );
 
       if (selectedElements.length > 0) {
         // 深拷贝选中的元素
-        const elementsToCopy = JSON.parse(JSON.stringify(selectedElements));
+        const elementsToCopy: ExcalidrawElement[] = JSON.parse(
+          JSON.stringify(selectedElements),
+        );
 
         // 计算选中元素的边界框
         const minX = Math.min(...selectedElements.map((el) => el.x));
         const minY = Math.min(...selectedElements.map((el) => el.y));
 
         // 存储相对位置信息的副本
-        const copyElements = elementsToCopy.map((el: any) => ({
-          ...el,
-          // 记录相对于边界框左上角的偏移量
-          _offsetX: el.x - minX,
-          _offsetY: el.y - minY
-        }));
+        const copyElements = elementsToCopy.map(
+          (el): CopyableElement => ({
+            ...el,
+            // 记录相对于边界框左上角的偏移量
+            _offsetX: el.x - minX,
+            _offsetY: el.y - minY,
+          }),
+        );
 
         setCopiedElements(copyElements);
         console.log('已复制元素:', copyElements.length);
@@ -87,7 +109,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   // 处理粘贴操作
   const handlePaste = () => {
     // 先检查剪贴板是否有图片数据
-    if (navigator.clipboard && navigator.clipboard.read) {
+    if (navigator.clipboard?.read) {
       navigator.clipboard
         .read()
         .then((clipboardItems) => {
@@ -145,8 +167,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                     fileName: `pasted-image-${new Date()
                       .toISOString()
                       .slice(0, 10)}`,
-                    position: canvasCoords // 使用右键菜单的画布坐标
-                  }
+                    position: canvasCoords, // 使用右键菜单的画布坐标
+                  },
                 });
                 document.dispatchEvent(pasteEvent);
                 onClose();
@@ -189,7 +211,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
           y: canvasCoords.y + element._offsetY,
           // 重置版本信息
           version: 1,
-          lastModified: Date.now()
+          lastModified: Date.now(),
         };
 
         // 添加新元素到画布
@@ -231,12 +253,12 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
     const elements = getElements();
     const selectedElements = elements.filter(
-      (element) => selectedElementIds[element.id]
+      (element) => selectedElementIds[element.id],
     );
 
     // 过滤掉已删除的元素，并且显式断言为所需类型
     const nonDeletedElements = selectedElements.filter(
-      (element) => !element.isDeleted
+      (element) => !element.isDeleted,
     ) as unknown as readonly NonDeletedExcalidrawElement[];
 
     const appState = {
@@ -245,7 +267,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       selectedElementIds,
       scrollX: 0,
       scrollY: 0,
-      showGrid: false
+      showGrid: false,
     };
 
     copySelectedToPNG({
@@ -253,7 +275,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       appState,
       exportBackground: false,
       exportPadding: 10,
-      exportScale: 2
+      exportScale: 2,
     });
 
     // 取消元素选中状态
@@ -270,12 +292,12 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
     const elements = getElements();
     const selectedElements = elements.filter(
-      (element) => selectedElementIds[element.id]
+      (element) => selectedElementIds[element.id],
     );
 
     // 过滤掉已删除的元素，并且显式断言为所需类型
     const nonDeletedElements = selectedElements.filter(
-      (element) => !element.isDeleted
+      (element) => !element.isDeleted,
     ) as unknown as readonly NonDeletedExcalidrawElement[];
 
     const appState = {
@@ -284,27 +306,18 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       selectedElementIds,
       scrollX: 0,
       scrollY: 0,
-      showGrid: false
+      showGrid: false,
     };
 
     copySelectedToSVG({
       elements: nonDeletedElements,
       appState,
       exportBackground: false,
-      exportPadding: 10
+      exportPadding: 10,
     });
 
     // 取消元素选中状态
     setSelectedElementIds({});
-    onClose();
-  };
-
-  // 关闭菜单时取消选中状态
-  const handleCloseMenu = () => {
-    setSelectedElementIds({});
-    // 重置所有可能的拖拽状态
-    const event = new CustomEvent('reset-drag-state', {});
-    document.dispatchEvent(event);
     onClose();
   };
 
@@ -316,35 +329,35 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   return (
     <div
       ref={menuRef}
-      className='context-menu'
+      className="context-menu"
       style={{
         position: 'fixed',
         top: position.y,
         left: position.x,
-        backgroundColor: 'white',
+        backgroundColor: 'var(--lk-surface)',
         borderRadius: '8px',
         boxShadow: '0 2px 10px rgba(0, 0, 0, 0.15)',
         zIndex: 2000,
         padding: '4px 0',
         minWidth: '180px',
-        animation: 'fadeIn 0.15s ease-out'
+        animation: 'fadeIn 0.15s ease-out',
       }}
     >
       <MenuItem
-        label='复制'
-        shortcut='Ctrl+C'
+        label="复制"
+        shortcut="Ctrl+C"
         onClick={handleCopy}
         disabled={!hasSelection}
       />
       <MenuItem
-        label='粘贴'
-        shortcut='Ctrl+V'
+        label="粘贴"
+        shortcut="Ctrl+V"
         onClick={handlePaste}
         disabled={false}
       />
       <MenuItem
-        label='剪切'
-        shortcut='Ctrl+X'
+        label="剪切"
+        shortcut="Ctrl+X"
         onClick={handleCut}
         disabled={!hasSelection}
       />
@@ -352,12 +365,12 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
       <Divider />
 
       <MenuItem
-        label='复制为PNG'
+        label="复制为PNG"
         onClick={handleCopyAsPNG}
         disabled={!hasSelection}
       />
       <MenuItem
-        label='复制为SVG'
+        label="复制为SVG"
         onClick={handleCopyAsSVG}
         disabled={!hasSelection}
       />
@@ -388,11 +401,13 @@ const MenuItem: React.FC<MenuItemProps> = ({
   onClick,
   shortcut,
   disabled = false,
-  showSubmenu = false
+  showSubmenu = false,
 }) => {
   return (
-    <div
-      className='menu-item'
+    <button
+      type="button"
+      className="menu-item"
+      disabled={disabled}
       onClick={disabled ? undefined : onClick}
       style={{
         padding: '8px 16px',
@@ -403,8 +418,8 @@ const MenuItem: React.FC<MenuItemProps> = ({
         opacity: disabled ? 0.5 : 1,
         backgroundColor: 'transparent',
         transition: 'background-color 0.2s',
-        color: '#333',
-        fontSize: '14px'
+        color: 'var(--lk-text)',
+        fontSize: '14px',
       }}
       onMouseEnter={(e) => {
         if (!disabled) e.currentTarget.style.backgroundColor = '#f5f5f5';
@@ -413,25 +428,31 @@ const MenuItem: React.FC<MenuItemProps> = ({
         if (!disabled) e.currentTarget.style.backgroundColor = 'transparent';
       }}
     >
-      <div>{label}</div>
-      <div style={{ display: 'flex', alignItems: 'center' }}>
+      <span>{label}</span>
+      <span style={{ display: 'flex', alignItems: 'center' }}>
         {shortcut && (
           <span
             style={{
               fontSize: '12px',
-              color: '#999',
-              marginRight: shortcut === '>' ? '0' : '8px'
+              color: 'var(--lk-text-muted)',
+              marginRight: shortcut === '>' ? '0' : '8px',
             }}
           >
             {shortcut}
           </span>
         )}
         {showSubmenu && <span style={{ marginLeft: '4px' }}>▶</span>}
-      </div>
-    </div>
+      </span>
+    </button>
   );
 };
 
 const Divider = () => (
-  <div style={{ height: '1px', backgroundColor: '#eee', margin: '4px 0' }} />
+  <div
+    style={{
+      height: '1px',
+      backgroundColor: 'var(--lk-border)',
+      margin: '4px 0',
+    }}
+  />
 );

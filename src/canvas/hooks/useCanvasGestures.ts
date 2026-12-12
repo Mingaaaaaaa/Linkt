@@ -1,70 +1,81 @@
-import { useState } from "react";
-import { PanInfo } from "../types/interactionTypes";
+import { useState } from 'react';
+import type { PanInfo } from '../types/interactionTypes';
 
-export const useCanvasGestures = (
-    setZoom: (value: number) => void,
-    setScrollPosition: (x: number, y: number) => void
-) => {
-    // 平移状态
-    const [panInfo, setPanInfo] = useState<PanInfo | null>(null);
+export interface UseCanvasGesturesOptions {
+  setZoom: (value: number) => void;
+  setScrollPosition: (x: number, y: number) => void;
+}
 
-    // 处理平移
-    const handlePan = (clientX: number, clientY: number, scrollX: number, scrollY: number) => {
-        if (!panInfo) return;
+export const useCanvasGestures = ({
+  setZoom,
+  setScrollPosition,
+}: UseCanvasGesturesOptions) => {
+  // 平移状态
+  const [panInfo, setPanInfo] = useState<PanInfo | null>(null);
 
-        const deltaX = clientX - panInfo.startX;
-        const deltaY = clientY - panInfo.startY;
+  // 处理平移
+  // 平移基于起始 scroll 位置计算，两个 scroll 参数保留以兼容既有调用方
+  const handlePan = (
+    clientX: number,
+    clientY: number,
+    _scrollX?: number,
+    _scrollY?: number,
+  ) => {
+    if (!panInfo) return;
 
-        setScrollPosition(
-            panInfo.startScrollX + deltaX,
-            panInfo.startScrollY + deltaY
-        );
-    };
+    const deltaX = clientX - panInfo.startX;
+    const deltaY = clientY - panInfo.startY;
 
-    // 处理缩放
-    const handleZoom = (
-        e: React.WheelEvent<HTMLCanvasElement>,
-        zoom: number,
-        scrollX: number,
-        scrollY: number,
-        canvasRef: React.RefObject<HTMLCanvasElement>
-    ) => {
-        const rect = canvasRef.current?.getBoundingClientRect();
-        if (!rect) return;
+    setScrollPosition(
+      panInfo.startScrollX + deltaX,
+      panInfo.startScrollY + deltaY,
+    );
+  };
 
-        const { clientX, clientY, deltaY } = e;
-        const { left, top } = rect;
+  // 处理缩放
+  const handleZoom = (
+    e: React.WheelEvent<HTMLCanvasElement>,
+    zoom: number,
+    scrollX: number,
+    scrollY: number,
+    canvasRef: React.RefObject<HTMLCanvasElement>,
+  ) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
 
-        const x = clientX - left;
-        const y = clientY - top;
+    const { clientX, clientY, deltaY } = e;
+    const { left, top } = rect;
 
-        // 缩放计算
-        const zoomFactor = 0.1;
-        const direction = Math.sign(deltaY);
-        const currentZoom = zoom;
-        const newZoom = Math.min(
-            10,
-            Math.max(0.1, currentZoom * (1 - direction * zoomFactor))
-        );
+    const x = clientX - left;
+    const y = clientY - top;
 
-        if (newZoom === currentZoom) return;
+    // 缩放计算
+    const zoomFactor = 0.1;
+    const direction = Math.sign(deltaY);
+    const currentZoom = zoom;
+    const newZoom = Math.min(
+      10,
+      Math.max(0.1, currentZoom * (1 - direction * zoomFactor)),
+    );
 
-        // 计算相对于鼠标指针的场景位置
-        const sceneX = (x - scrollX) / currentZoom;
-        const sceneY = (y - scrollY) / currentZoom;
+    if (newZoom === currentZoom) return;
 
-        // 调整滚动以保持鼠标位置稳定
-        const newScrollX = scrollX + (sceneX - (x - scrollX) / newZoom) * newZoom;
-        const newScrollY = scrollY + (sceneY - (y - scrollY) / newZoom) * newZoom;
+    // 计算相对于鼠标指针的场景位置
+    const sceneX = (x - scrollX) / currentZoom;
+    const sceneY = (y - scrollY) / currentZoom;
 
-        setZoom(newZoom);
-        setScrollPosition(newScrollX, newScrollY);
-    };
+    // 调整滚动以保持鼠标位置稳定
+    const newScrollX = scrollX + (sceneX - (x - scrollX) / newZoom) * newZoom;
+    const newScrollY = scrollY + (sceneY - (y - scrollY) / newZoom) * newZoom;
 
-    return {
-        panInfo,
-        setPanInfo,
-        handlePan,
-        handleZoom
-    };
+    setZoom(newZoom);
+    setScrollPosition(newScrollX, newScrollY);
+  };
+
+  return {
+    panInfo,
+    setPanInfo,
+    handlePan,
+    handleZoom,
+  };
 };

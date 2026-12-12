@@ -1,70 +1,46 @@
-import React from 'react';
+import type React from 'react';
 import { useCanvasStore } from '../../store';
-import { UndoIcon, RedoIcon } from './Icons';
+import { RedoIcon, UndoIcon } from './Icons';
 import { Tooltip } from './Tooltip';
 
 interface UndoRedoButtonsProps {
   className?: string;
 }
 
+/** 撤销 / 重做按钮组 */
 export const UndoRedoButtons: React.FC<UndoRedoButtonsProps> = ({
-  className
+  className,
 }) => {
   const undo = useCanvasStore((state) => state.undo);
   const redo = useCanvasStore((state) => state.redo);
   const undoStack = useCanvasStore((state) => state.undoStack);
   const redoStack = useCanvasStore((state) => state.redoStack);
 
-  const handleUndo = () => {
-    undo();
-  };
-
-  const handleRedo = () => {
-    redo();
-  };
-
-  const isUndoDisabled = undoStack?.length === 0;
-  const isRedoDisabled = redoStack?.length === 0;
+  const isUndoDisabled = !undoStack || undoStack.length === 0;
+  const isRedoDisabled = !redoStack || redoStack.length === 0;
 
   return (
-    <div className={className} style={{ display: 'flex', gap: '5px' }}>
-      <Tooltip text='撤销 (Ctrl+Z)'>
+    <div className={`lk-undo-redo ${className ?? ''}`}>
+      <Tooltip text="撤销 (Ctrl+Z)">
         <button
-          onClick={handleUndo}
+          type="button"
+          className="lk-icon-btn"
+          onClick={undo}
           disabled={isUndoDisabled}
-          style={{
-            opacity: isUndoDisabled ? 0.5 : 1,
-            padding: '8px',
-            background: '#f1f1f1',
-            border: '1px solid #ccc',
-            borderRadius: '4px',
-            cursor: isUndoDisabled ? 'not-allowed' : 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center'
-          }}
+          aria-label="撤销"
         >
-          <UndoIcon size={20} color={isUndoDisabled ? '#999' : '#666'} />
+          <UndoIcon size={19} />
         </button>
       </Tooltip>
-
-      <Tooltip text='重做 (Ctrl+Shift+Z 或 Ctrl+Y)'>
+      <Tooltip text="重做 (Ctrl+Shift+Z)">
         <button
-          onClick={handleRedo}
+          type="button"
+          className="lk-icon-btn"
+          onClick={redo}
           disabled={isRedoDisabled}
-          style={{
-            opacity: isRedoDisabled ? 0.5 : 1,
-            padding: '8px',
-            background: '#f1f1f1',
-            border: '1px solid #ccc',
-            borderRadius: '4px',
-            cursor: isRedoDisabled ? 'not-allowed' : 'pointer',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center'
-          }}
+          aria-label="重做"
         >
-          <RedoIcon size={20} color={isRedoDisabled ? '#999' : '#666'} />
+          <RedoIcon size={19} />
         </button>
       </Tooltip>
     </div>

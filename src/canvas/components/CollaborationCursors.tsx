@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { CollaborationUser } from '../../services/CollaborationService';
+import type React from 'react';
+import { useEffect, useState } from 'react';
+import type { CollaborationUser } from '../../services/CollaborationService';
 
 interface CollaborationCursorsProps {
   users: CollaborationUser[];
@@ -14,14 +15,14 @@ export const CollaborationCursors: React.FC<CollaborationCursorsProps> = ({
   currentUserId,
   zoom,
   scrollX,
-  scrollY
+  scrollY,
 }) => {
   const [cursors, setCursors] = useState<CollaborationUser[]>([]);
 
   // 当users发生变化时更新cursors
   useEffect(() => {
     const usersWithCursors = users.filter(
-      (user) => user.id !== currentUserId && user.cursor
+      (user) => user.id !== currentUserId && user.cursor,
     );
     setCursors(usersWithCursors);
   }, [users, currentUserId]);
@@ -45,22 +46,23 @@ export const CollaborationCursors: React.FC<CollaborationCursorsProps> = ({
               pointerEvents: 'none',
               zIndex: 100,
               transform: 'translate(-50%, -50%)',
-              transition: 'left 0.1s ease-out, top 0.1s ease-out'  
+              transition: 'left 0.1s ease-out, top 0.1s ease-out',
             }}
           >
             {/* 光标图形 */}
             <svg
-              width='24'
-              height='24'
-              viewBox='0 0 24 24'
-              fill='none'
-              xmlns='http://www.w3.org/2000/svg'
+              aria-hidden="true"
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              xmlns="http://www.w3.org/2000/svg"
             >
               <path
-                d='M7 2L18 13L14 14L16 22L13 23L10 15L7 18L7 2Z'
+                d="M7 2L18 13L14 14L16 22L13 23L10 15L7 18L7 2Z"
                 fill={`#${user.id.split('_')[1].substring(7)}`}
-                stroke='#ffffff'
-                strokeWidth='1'
+                stroke="#ffffff"
+                strokeWidth="1"
               />
             </svg>
 
@@ -75,7 +77,7 @@ export const CollaborationCursors: React.FC<CollaborationCursorsProps> = ({
                 padding: '2px 6px',
                 borderRadius: '4px',
                 fontSize: '12px',
-                whiteSpace: 'nowrap'
+                whiteSpace: 'nowrap',
               }}
             >
               {user.username}

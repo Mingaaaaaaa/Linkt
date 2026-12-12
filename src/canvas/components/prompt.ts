@@ -482,5 +482,3 @@ export const SYSTEM_PROMPT = `你是一个专业的图形分析和转换助手�
 }
 
 请根据用户的输入，分析并生成相应的图形描述 JSON，请返回纯JSON，不要使用任何Markdown格式`;
-
-

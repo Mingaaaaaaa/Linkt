@@ -1,9 +1,9 @@
-import React from 'react';
-import { TextEditingInfo } from '../types/interactionTypes';
+import type React from 'react';
+import type { TextEditingInfo } from '../types/interactionTypes';
 
 interface TextEditorProps {
   editingText: TextEditingInfo;
-  canvasRef: React.RefObject<HTMLCanvasElement>;
+  canvasRef: React.RefObject<HTMLCanvasElement | null>;
   handleTextInputChange: (e: React.ChangeEvent<HTMLTextAreaElement>) => void;
   handleTextInputBlur: () => void;
   handleTextInputKeyDown: (e: React.KeyboardEvent<HTMLTextAreaElement>) => void;
@@ -14,7 +14,7 @@ export const TextEditor: React.FC<TextEditorProps> = ({
   canvasRef,
   handleTextInputChange,
   handleTextInputBlur,
-  handleTextInputKeyDown
+  handleTextInputKeyDown,
 }) => {
   if (!editingText) return null;
 
@@ -34,17 +34,16 @@ export const TextEditor: React.FC<TextEditorProps> = ({
           editingText.y +
           (canvasRef.current?.getBoundingClientRect().top || 0) +
           'px',
-        width: editingText.width + 'px',
-        height: editingText.height + 'px',
+        width: `${editingText.width}px`,
+        height: `${editingText.height}px`,
         padding: '0',
         margin: '0',
         resize: 'none',
         overflow: 'hidden',
         lineHeight: '1.2',
         textAlign: editingText.element.textAlign || 'left',
-        verticalAlign: 'top'
+        verticalAlign: 'top',
       }}
-      autoFocus
     />
   );
 };

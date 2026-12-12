@@ -1,4 +1,5 @@
-import React, { useState, useRef, useEffect } from 'react';
+import type React from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface TooltipProps {
   children: React.ReactNode;
@@ -9,7 +10,7 @@ interface TooltipProps {
 export const Tooltip: React.FC<TooltipProps> = ({
   children,
   text,
-  delay = 300 // 默认300ms延迟显示tooltip
+  delay = 300, // 默认300ms延迟显示tooltip
 }) => {
   const [isVisible, setIsVisible] = useState(false);
   const [position, setPosition] = useState({ x: 0, y: 0 });
@@ -22,7 +23,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
         const rect = containerRef.current.getBoundingClientRect();
         setPosition({
           x: rect.left + rect.width / 2,
-          y: rect.bottom + 10
+          y: rect.bottom + 10,
         });
         setIsVisible(true);
       }
@@ -48,27 +49,23 @@ export const Tooltip: React.FC<TooltipProps> = ({
   return (
     <div
       ref={containerRef}
-      style={{ position: 'relative', display: 'inline-block' }}
+      role="none"
+      style={{ display: 'inline-flex' }}
       onMouseEnter={showTooltip}
       onMouseLeave={hideTooltip}
+      onFocus={showTooltip}
+      onBlur={hideTooltip}
     >
       {children}
       {isVisible && (
         <div
+          className="lk-tooltip"
           style={{
-            position: 'fixed',
-            left: 0,
-            top: 0,
-            transform: `translate(${position.x}px, ${position.y}px) translateX(-50%)`,
-            backgroundColor: 'rgba(0, 0, 0, 0.8)',
-            color: 'white',
-            padding: '4px 8px',
-            borderRadius: '4px',
-            fontSize: '12px',
-            zIndex: 10000,
-            whiteSpace: 'nowrap',
-            pointerEvents: 'none'
+            left: position.x,
+            top: position.y,
+            transform: 'translateX(-50%)',
           }}
+          role="tooltip"
         >
           {text}
         </div>

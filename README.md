@@ -28,3 +28,47 @@
 - **基于 webTransport 通信**
   
   
+---
+
+## 开发说明
+
+### 常用命令
+
+```bash
+pnpm install     # 安装依赖（Node >= 22.12）
+pnpm dev         # 本地开发（Rsbuild 2，支持热更新）
+pnpm build       # 生产构建
+pnpm typecheck   # TypeScript 类型检查
+pnpm test        # 逐帧绘图核心逻辑测试（tsx 运行，无需浏览器）
+pnpm check       # Biome 格式化 + lint + 导入整理
+```
+
+### UI 设计系统
+
+- 设计令牌集中在 [src/styles/design-system.css](src/styles/design-system.css)：颜色、圆角、阴影、动效、字体等均为 CSS 变量，组件中通过 `var(--lk-*)` 引用，不要再写死十六进制颜色。
+- 通用组件类：`.lk-btn` / `.lk-icon-btn` / `.lk-input` / `.lk-select` / `.lk-modal` / `.lk-menu` / `.lk-chip` / `.lk-switch` 等。
+- 弹窗统一使用 [src/ui/Modal.tsx](src/ui/Modal.tsx)；图标统一使用 [src/canvas/components/Icons.tsx](src/canvas/components/Icons.tsx) 与 [src/ui/icons.tsx](src/ui/icons.tsx)。
+- 主题：支持 浅色 / 深色 / 跟随系统，在主菜单「外观 → 主题」切换；未单独设置画布颜色时，画布底色会跟随主题。
+
+### AI 逐帧绘图
+
+AI 把需求拆解为 `create / update / move / delete / wait` 步骤，由 [player.ts](src/canvas/components/ai/frame/player.ts) 在画布上逐帧回放，支持暂停、单步、倍速、撤销与协作同步。相关代码位于 `src/canvas/components/ai/frame/`。
+
+> 说明：`ai` SDK（内含 zod 与各提供商 schema）体积较大，已改为按需加载；但各模型提供商的客户端模块仍会进入首屏 chunk。
+
+### 模型接入方式
+
+不绑定固定供应商。用户只需要填写三样东西：
+
+| 字段 | 说明 |
+| --- | --- |
+| API 地址 | 服务根路径，如 `https://api.deepseek.com/v1`、`https://openrouter.ai/api/v1` |
+| API Key | 对应服务的密钥 |
+| 模型名 | 如 `deepseek-chat`、`gpt-4o-mini`、`claude-sonnet-4-20250514` |
+
+外加一个**接口格式**选择：
+
+- **OpenAI 兼容**：走 `/chat/completions`，覆盖 OpenAI、DeepSeek、OpenRouter、硅基流动、Ollama、vLLM 等绝大多数服务
+- **Anthropic**：走 `/v1/messages`
+
+地址会自动归一化（去掉末尾斜杠、误粘贴的 `/chat/completions`，Anthropic 去掉末尾 `/v1`），配置保存在浏览器 `localStorage` 的 `linkt_ai_connection` 中。旧版本按供应商存储的 Key 会在首次读取时自动迁移。

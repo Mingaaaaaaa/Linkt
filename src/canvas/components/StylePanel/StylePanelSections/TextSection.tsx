@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 
 interface TextSectionProps {
   fontSize?: number;
@@ -15,48 +15,35 @@ export const TextSection: React.FC<TextSectionProps> = ({
   textAlign = 'left',
   onFontSizeChange,
   onFontFamilyChange,
-  onTextAlignChange
+  onTextAlignChange,
 }) => {
   const fontSizeOptions = [14, 16, 20, 24, 28, 36];
   const fontFamilyOptions = [
     { value: 'sans-serif', label: '无衬线字体' },
     { value: 'serif', label: '衬线字体' },
-    { value: 'monospace', label: '等宽字体' }
+    { value: 'monospace', label: '等宽字体' },
   ];
   const textAlignOptions = [
-    { value: 'left', icon: '⫪' },
-    { value: 'center', icon: '☰' },
-    { value: 'right', icon: '⫫' }
+    { value: 'left', label: '左对齐', icon: '⫪' },
+    { value: 'center', label: '居中', icon: '☰' },
+    { value: 'right', label: '右对齐', icon: '⫫' },
   ];
 
-  return (
-    <div className='style-panel-section'>
-      <h4 style={{ margin: '0 0 8px 0', fontSize: '14px' }}>文本样式</h4>
+  const optionClass = (active: boolean) =>
+    `style-button ${active ? 'style-button-selected' : 'style-button-unselected'}`;
 
-      <div style={{ marginBottom: '12px' }}>
-        <label
-          style={{ display: 'block', marginBottom: '4px', fontSize: '12px' }}
-        >
-          字体大小:
-        </label>
-        <div
-          className='font-size-options'
-          style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}
-        >
+  return (
+    <section className="style-panel-section">
+      <div className="style-group">
+        <span className="style-group-label">字体大小</span>
+        <div className="style-options style-options-wrap">
           {fontSizeOptions.map((size) => (
             <button
               key={size}
+              type="button"
+              aria-pressed={fontSize === size}
               onClick={() => onFontSizeChange?.(size)}
-              className={`style-button ${
-                fontSize === size
-                  ? 'style-button-selected'
-                  : 'style-button-unselected'
-              }`}
-              style={{
-                padding: '4px 8px',
-                fontSize: '12px',
-                minWidth: '40px'
-              }}
+              className={optionClass(fontSize === size)}
             >
               {size}
             </button>
@@ -64,22 +51,14 @@ export const TextSection: React.FC<TextSectionProps> = ({
         </div>
       </div>
 
-      <div style={{ marginBottom: '12px' }}>
-        <label
-          style={{ display: 'block', marginBottom: '4px', fontSize: '12px' }}
-        >
-          字体:
+      <div className="style-group">
+        <label className="style-group-label" htmlFor="style-font-family">
+          字体
         </label>
         <select
+          id="style-font-family"
           value={fontFamily}
           onChange={(e) => onFontFamilyChange?.(e.target.value)}
-          style={{
-            width: '100%',
-            padding: '6px 8px',
-            border: '1px solid #ddd',
-            borderRadius: '4px',
-            fontSize: '12px'
-          }}
         >
           {fontFamilyOptions.map((option) => (
             <option key={option.value} value={option.value}>
@@ -89,36 +68,23 @@ export const TextSection: React.FC<TextSectionProps> = ({
         </select>
       </div>
 
-      <div>
-        <label
-          style={{ display: 'block', marginBottom: '4px', fontSize: '12px' }}
-        >
-          文本对齐:
-        </label>
-        <div
-          className='text-align-options'
-          style={{ display: 'flex', gap: '4px' }}
-        >
+      <div className="style-group">
+        <span className="style-group-label">文本对齐</span>
+        <div className="style-options">
           {textAlignOptions.map((option) => (
             <button
               key={option.value}
+              type="button"
+              aria-label={option.label}
+              aria-pressed={textAlign === option.value}
               onClick={() => onTextAlignChange?.(option.value)}
-              className={`style-button ${
-                textAlign === option.value
-                  ? 'style-button-selected'
-                  : 'style-button-unselected'
-              }`}
-              style={{
-                flex: 1,
-                padding: '6px 0',
-                fontSize: '14px'
-              }}
+              className={optionClass(textAlign === option.value)}
             >
               {option.icon}
             </button>
           ))}
         </div>
       </div>
-    </div>
+    </section>
   );
 };

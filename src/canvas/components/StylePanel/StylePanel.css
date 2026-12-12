@@ -1,103 +1,211 @@
+/* 样式面板：浮动卡片 + 分区，全部使用设计令牌 */
+
 .style-panel {
-  animation: slideIn 0.3s ease-out;
+  position: absolute;
+  z-index: 10;
+  width: 248px;
+  max-height: min(72vh, 680px);
+  padding: 4px;
+  overflow-y: auto;
+  background: var(--lk-surface-raised);
+  backdrop-filter: blur(16px) saturate(1.6);
+  -webkit-backdrop-filter: blur(16px) saturate(1.6);
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-lg);
+  box-shadow: var(--lk-shadow-lg);
+  color: var(--lk-text);
+  font-size: 12px;
+  animation: lk-slide-in-left 200ms var(--lk-ease);
 }
 
 .style-panel-section {
-  padding: 10px;
-  border-bottom: 1px solid #eee;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 10px;
+  border-bottom: 1px solid var(--lk-border);
 }
 
 .style-panel-section:last-child {
   border-bottom: none;
 }
 
-@keyframes slideIn {
-  from {
-    opacity: 0;
-    transform: translateX(-20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
+/* 行：标签 + 控件 */
+.style-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
-/* 自定义滑块样式 */
-input[type='range'] {
-  -webkit-appearance: none;
-  height: 4px;
-  background: #e0e0e0;
-  border-radius: 2px;
-  margin: 10px 0;
+.style-row-label {
+  flex: none;
+  width: 64px;
+  color: var(--lk-text-secondary);
+  font-weight: 500;
 }
 
-input[type='range']::-webkit-slider-thumb {
+.style-color-input {
   -webkit-appearance: none;
-  width: 16px;
-  height: 16px;
-  background: #4285f4;
-  border-radius: 50%;
+  appearance: none;
+  flex: 1;
+  height: 26px;
+  padding: 3px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-sm);
+  background: var(--lk-surface);
   cursor: pointer;
 }
 
-input[type='range']::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
-  background: #4285f4;
-  border-radius: 50%;
-  cursor: pointer;
-  border: none;
-}
-
-/* 颜色选择器样式 */
-input[type='color'] {
-  -webkit-appearance: none;
-  border: none;
-  padding: 0;
-  background: transparent;
-}
-
-input[type='color']::-webkit-color-swatch-wrapper {
+.style-color-input::-webkit-color-swatch-wrapper {
   padding: 0;
 }
 
-input[type='color']::-webkit-color-swatch {
+.style-color-input::-webkit-color-swatch {
   border: none;
   border-radius: 4px;
 }
 
-/* 按钮悬停效果 */
-button:hover {
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+.style-color-input::-moz-color-swatch {
+  border: none;
+  border-radius: 4px;
 }
 
-/* 下拉菜单样式 */
-select {
+/* 分组：标题 + 选项 */
+.style-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.style-group-label {
+  color: var(--lk-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.style-options {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 6px;
+}
+
+.style-options-wrap {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(6, 1fr);
+}
+
+.style-options-grid {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(3, 1fr);
+}
+
+/* 滑块 */
+.style-range-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.style-range-value {
+  min-width: 36px;
+  color: var(--lk-text-muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.style-panel input[type="range"] {
+  -webkit-appearance: none;
   appearance: none;
-  background-image: url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="12" height="6" viewBox="0 0 12 6"><path fill="%23666" d="M0 0l6 6 6-6z"/></svg>');
+  flex: 1;
+  height: 4px;
+  margin: 8px 0;
+  border-radius: var(--lk-radius-pill);
+  background: var(--lk-border-strong);
+  cursor: pointer;
+}
+
+.style-panel input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--lk-accent);
+  box-shadow: var(--lk-shadow-sm);
+  cursor: pointer;
+}
+
+.style-panel input[type="range"]::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--lk-accent);
+  box-shadow: var(--lk-shadow-sm);
+  cursor: pointer;
+}
+
+/* 下拉框 */
+.style-panel select {
+  width: 100%;
+  height: 30px;
+  padding: 0 28px 0 10px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-sm);
+  background-color: var(--lk-surface);
+  color: var(--lk-text);
+  appearance: none;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238b8b97' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><polyline points='6 9 12 15 18 9'/></svg>");
   background-repeat: no-repeat;
   background-position: right 8px center;
-  background-size: 8px;
-}
-
-/* 统一的按钮样式 */
-.style-button {
-  border-radius: 4px;
+  font-size: 12px;
   cursor: pointer;
-  transition: all 0.2s ease;
 }
 
-.style-button-selected {
-  background-color: rgb(224, 223, 255) !important;
-  border: 2px solid rgb(190, 189, 255) !important;
+/* 选项按钮 */
+.style-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  height: 34px;
+  padding: 0 6px;
+  overflow: hidden;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-sm);
+  background: var(--lk-surface);
+  color: var(--lk-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background-color var(--lk-duration) var(--lk-ease),
+    border-color var(--lk-duration) var(--lk-ease),
+    color var(--lk-duration) var(--lk-ease);
 }
 
-.style-button-unselected {
-  background-color: #f5f5f5;
-  border: 1px solid #e6e6e6;
+.style-button svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
 }
 
 .style-button:hover {
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-  background-color: rgb(240, 240, 255);
+  background: var(--lk-surface-muted);
+  color: var(--lk-text);
+}
+
+.style-button-selected,
+.style-button-selected:hover {
+  border-color: var(--lk-accent);
+  background: var(--lk-accent-soft);
+  color: var(--lk-accent);
+}
+
+/* 描边宽度示意条 */
+.style-stroke-sample {
+  width: 22px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.85;
 }

@@ -1,5 +1,6 @@
-import React, { useRef, useEffect } from 'react';
-import { CollaborationUser } from '../../services/CollaborationService';
+import type React from 'react';
+import { useEffect, useRef } from 'react';
+import type { CollaborationUser } from '../../services/CollaborationService';
 
 interface CollaboratorsListProps {
   users: CollaborationUser[];
@@ -14,7 +15,7 @@ export const CollaboratorsList: React.FC<CollaboratorsListProps> = ({
   currentUserId,
   triggerRef,
   isOpen,
-  onClose
+  onClose,
 }) => {
   const popupRef = useRef<HTMLDivElement>(null);
 
@@ -48,7 +49,7 @@ export const CollaboratorsList: React.FC<CollaboratorsListProps> = ({
         bottom: '100%', // 定位在触发按钮上方
         left: '50%',
         transform: 'translateX(-50%)',
-        backgroundColor: 'white',
+        backgroundColor: 'var(--lk-surface)',
         borderRadius: '8px',
         boxShadow: '0 -2px 10px rgba(0, 0, 0, 0.1)',
         width: '250px',
@@ -57,7 +58,7 @@ export const CollaboratorsList: React.FC<CollaboratorsListProps> = ({
         animation: 'slideUp 0.2s ease-out',
         maxHeight: '300px',
         display: 'flex',
-        flexDirection: 'column'
+        flexDirection: 'column',
       }}
     >
       <div style={{ overflow: 'auto', maxHeight: '250px' }}>
@@ -70,7 +71,7 @@ export const CollaboratorsList: React.FC<CollaboratorsListProps> = ({
               padding: '8px 15px',
               borderBottom: '1px solid #f5f5f5',
               backgroundColor:
-                user.id === currentUserId ? '#f5f9ff' : 'transparent'
+                user.id === currentUserId ? '#f5f9ff' : 'transparent',
             }}
           >
             <div
@@ -85,7 +86,7 @@ export const CollaboratorsList: React.FC<CollaboratorsListProps> = ({
                 backgroundColor: `#${user.id.split('_')[1].substring(7)}`,
                 color: 'white',
                 fontWeight: 'bold',
-                fontSize: '12px'
+                fontSize: '12px',
               }}
             >
               {user.username.charAt(0).toUpperCase()}
@@ -99,7 +100,7 @@ export const CollaboratorsList: React.FC<CollaboratorsListProps> = ({
                     style={{
                       marginLeft: '5px',
                       fontSize: '11px',
-                      color: '#888',
+                      color: 'var(--lk-text-muted)',
                     }}
                   >
                     (你)
@@ -112,7 +113,7 @@ export const CollaboratorsList: React.FC<CollaboratorsListProps> = ({
                 width: '8px',
                 height: '8px',
                 borderRadius: '50%',
-                backgroundColor: '#4CAF50'
+                backgroundColor: 'var(--lk-success)',
               }}
             />
           </div>
@@ -128,9 +129,9 @@ export const CollaboratorsList: React.FC<CollaboratorsListProps> = ({
           transform: 'translateX(-50%) rotate(45deg)',
           width: '10px',
           height: '10px',
-          backgroundColor: 'white',
+          backgroundColor: 'var(--lk-surface)',
           boxShadow: '2px 2px 3px rgba(0, 0, 0, 0.05)',
-          zIndex: -1
+          zIndex: -1,
         }}
       />
 

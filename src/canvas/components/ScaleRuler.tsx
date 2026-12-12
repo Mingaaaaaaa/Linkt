@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from 'react';
+import type React from 'react';
+import { useEffect, useRef } from 'react';
 
 interface ScaleRulerProps {
   width: number;
@@ -15,7 +16,7 @@ export const ScaleRuler: React.FC<ScaleRulerProps> = ({
   zoom,
   scrollX,
   scrollY,
-  unit
+  unit,
 }) => {
   const horizontalRulerRef = useRef<HTMLCanvasElement>(null);
   const verticalRulerRef = useRef<HTMLCanvasElement>(null);
@@ -73,7 +74,7 @@ export const ScaleRuler: React.FC<ScaleRulerProps> = ({
     const unitFactor = getUnitFactor();
 
     // 计算最适合当前缩放级别的刻度间隔
-    let interval = calculateTickInterval(zoom, unitFactor);
+    const interval = calculateTickInterval(zoom, unitFactor);
 
     // 计算起始刻度位置
     const startX = Math.floor(-scrollX / zoom / interval) * interval;
@@ -149,7 +150,7 @@ export const ScaleRuler: React.FC<ScaleRulerProps> = ({
     const unitFactor = getUnitFactor();
 
     // 计算最适合当前缩放级别的刻度间隔
-    let interval = calculateTickInterval(zoom, unitFactor);
+    const interval = calculateTickInterval(zoom, unitFactor);
 
     // 计算起始刻度位置
     const startY = Math.floor(-scrollY / zoom / interval) * interval;
@@ -199,7 +200,7 @@ export const ScaleRuler: React.FC<ScaleRulerProps> = ({
 
     // 将间隔圆整到最接近的"漂亮"数字
     // 如1, 2, 5, 10, 20, 50, 100等
-    const magnitude = Math.pow(10, Math.floor(Math.log10(interval)));
+    const magnitude = 10 ** Math.floor(Math.log10(interval));
     const normalizedInterval = interval / magnitude;
 
     if (normalizedInterval < 1.5) {
@@ -217,10 +218,11 @@ export const ScaleRuler: React.FC<ScaleRulerProps> = ({
   };
 
   // 当相关参数变化时重新绘制
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 绘制函数在每次渲染时读取最新的 props，这里用 props 作为重绘时机
   useEffect(() => {
     drawHorizontalRuler();
     drawVerticalRuler();
-  }, [width, height, zoom, scrollX, scrollY, unit]);
+  }, [zoom, scrollX, scrollY, unit, width, height]);
 
   return (
     <>
@@ -240,7 +242,7 @@ export const ScaleRuler: React.FC<ScaleRulerProps> = ({
           alignItems: 'center',
           justifyContent: 'center',
           fontSize: '10px',
-          color: '#888'
+          color: 'var(--lk-text-muted)',
         }}
       >
         {unit}
@@ -255,7 +257,7 @@ export const ScaleRuler: React.FC<ScaleRulerProps> = ({
           left: RULER_SIZE,
           height: RULER_SIZE,
           borderBottom: '1px solid #ccc',
-          zIndex: 1
+          zIndex: 1,
         }}
       />
 
@@ -268,7 +270,7 @@ export const ScaleRuler: React.FC<ScaleRulerProps> = ({
           left: 0,
           width: RULER_SIZE,
           borderRight: '1px solid #ccc',
-          zIndex: 1
+          zIndex: 1,
         }}
       />
     </>
