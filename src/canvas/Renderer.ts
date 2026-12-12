@@ -1,3 +1,4 @@
+import { resolveCanvasBackground } from '../ui/theme';
 import type {
   AppState,
   ExcalidrawFreeDrawElement,
@@ -198,7 +199,9 @@ export class Renderer {
 
   private renderBackground(appState: RenderAppState) {
     const z = appState.zoom.value;
-    this.ctx.fillStyle = appState.viewBackgroundColor;
+    // 空值、纯空白和旧版默认灰都表示“跟随主题”。
+    // 直接赋空字符串会被浏览器忽略，留下未填充的透明画布（看起来是全黑）。
+    this.ctx.fillStyle = resolveCanvasBackground(appState.viewBackgroundColor);
     this.ctx.fillRect(
       -appState.scrollX / z,
       -appState.scrollY / z,

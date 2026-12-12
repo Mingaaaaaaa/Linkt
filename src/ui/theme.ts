@@ -79,8 +79,9 @@ export const LEGACY_DEFAULT_BG = '#f8f9fa';
 export const resolveCanvasBackground = (
   viewBackgroundColor?: string,
 ): string => {
-  if (viewBackgroundColor && viewBackgroundColor !== LEGACY_DEFAULT_BG) {
-    return viewBackgroundColor;
+  const value = viewBackgroundColor?.trim();
+  if (value && value !== LEGACY_DEFAULT_BG) {
+    return value;
   }
   return THEME_CANVAS_BG[currentTheme()];
 };

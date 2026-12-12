@@ -41,6 +41,10 @@ import {
   resolveBaseURL,
   setConnection,
 } from '../src/canvas/components/ai/config.ts';
+import {
+  LEGACY_DEFAULT_BG,
+  resolveCanvasBackground,
+} from '../src/ui/theme.ts';
 import { AIPlanPlayer } from '../src/canvas/components/ai/frame/player.ts';
 import type { PlaybackHost } from '../src/canvas/components/ai/frame/types.ts';
 
@@ -667,6 +671,31 @@ test('模型记忆：每个 API 分别记住自己选过的模型', () => {
       configurable: true,
       writable: true,
     });
+  }
+});
+
+test('画布背景：空值与旧版默认灰都回退到主题色（避免渲染成全黑）', () => {
+  // 模拟浅色主题
+  const g = globalThis as unknown as {
+    document?: unknown;
+  };
+  const originalDoc = g.document;
+  g.document = { documentElement: { dataset: { theme: 'light' } } };
+  try {
+    assert.equal(resolveCanvasBackground(''), '#fafafc', '空字符串应回退到主题色');
+    assert.equal(resolveCanvasBackground(undefined), '#fafafc');
+    assert.equal(resolveCanvasBackground('   '), '#fafafc', '纯空白同样回退');
+    assert.equal(
+      resolveCanvasBackground(LEGACY_DEFAULT_BG),
+      '#fafafc',
+      '旧版默认灰应视为未设置',
+    );
+    assert.equal(resolveCanvasBackground('#fff3bf'), '#fff3bf', '用户选的颜色要保留');
+
+    g.document = { documentElement: { dataset: { theme: 'dark' } } };
+    assert.equal(resolveCanvasBackground(''), '#141419', '深色主题下回退到深色底');
+  } finally {
+    g.document = originalDoc;
   }
 });
 

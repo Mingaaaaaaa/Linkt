@@ -55,6 +55,17 @@ describe("Renderer equivalence with the original implementation", () => {
    * 以便在 Retina 上按物理像素渲染（修复网格与图形发虚）。在 dpr=1 时
    * 这两步不改变任何绘制结果，因此比较时剔除；其余指令必须逐条一致。
    */
+  /**
+   * 新的渲染器把旧版默认灰 #f8f9fa 视为“未设置”，回退到当前主题底色；
+   * 这是有意修复（否则空背景会渲染成透明/全黑）。这里把这种回退归一化。
+   */
+  const normalizeBackground = (ops: string[]) =>
+    ops.map((op) =>
+      op === "set:fillStyle=rgb(250,250,252)"
+        ? "set:fillStyle=rgb(248,249,250)"
+        : op,
+    );
+
   const normalizeDpr = (ops: string[]) =>
     ops.filter(
       (op, i, all) =>
@@ -68,7 +79,9 @@ describe("Renderer equivalence with the original implementation", () => {
     if (!available) return expect(true).toBe(true);
     const els = makeScene(60, { seed: 9 });
     const oldOps = normalizeAlpha(render(OldRenderer, els, APP_STATE, 1));
-    const newOps = normalizeDpr(normalizeAlpha(render(NewRenderer, els, APP_STATE, 2)));
+    const newOps = normalizeBackground(
+      normalizeDpr(normalizeAlpha(render(NewRenderer, els, APP_STATE, 2))),
+    );
     const half = newOps.length / 2;
     expect(newOps.slice(0, half)).toEqual(oldOps);
     expect(newOps.slice(half)).toEqual(oldOps);
@@ -79,8 +92,10 @@ describe("Renderer equivalence with the original implementation", () => {
     if (!available) return expect(true).toBe(true);
     const els = makeScene(300, { seed: 3 });
     const state = { ...APP_STATE, selectedElementIds: { "el-3": true, "el-25": true } };
-    expect(normalizeDpr(normalizeAlpha(render(NewRenderer, els, state, 1)))).toEqual(
-      normalizeAlpha(render(OldRenderer, els, state, 1)),
-    );
+    expect(
+      normalizeBackground(
+        normalizeDpr(normalizeAlpha(render(NewRenderer, els, state, 1))),
+      ),
+    ).toEqual(normalizeAlpha(render(OldRenderer, els, state, 1)));
   });
 });
