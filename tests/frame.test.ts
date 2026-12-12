@@ -34,6 +34,10 @@ import { createElementFromAI } from '../src/canvas/components/ai/frame/elementFa
 import { extractJson } from '../src/canvas/components/ai/frame/aiService.ts';
 import { normalizePlan } from '../src/canvas/components/ai/frame/normalize.ts';
 import {
+  generateDrawPlan,
+  type GeneratePlanOptions,
+} from '../src/canvas/components/ai/frame/aiService.ts';
+import {
   describeAIError,
   getRememberedModel,
   isConnectionComplete,
@@ -623,6 +627,200 @@ test('player: 播放完成后可以重播（回到第一帧重新画）', async 
   await run(clock, 1500);
   assert.equal(player.getState().status, 'completed', '重播应再次完成');
   assert.equal(host.live().length, 2, '重播后元素数量应恢复');
+});
+
+test('player: seekTo 会同步步骤指针与解说（列表必须跟着进度条走）', async () => {
+  const clock = makeClock();
+  const host = new TestHost();
+  const player = createPlayer(clock);
+  const plan = normalizePlan({
+    summary: 's',
+    steps: [
+      { action: 'create', id: 's1', narration: '第一步', animate: false, elements: [rect({ id: 'a' })] },
+      { action: 'create', id: 's2', narration: '第二步', animate: false, elements: [rect({ id: 'b', x: 200 })] },
+      { action: 'create', id: 's3', narration: '第三步', animate: false, elements: [rect({ id: 'c', x: 400 })] },
+    ],
+  });
+  player.load(plan, host);
+  player.play();
+  await run(clock, 2000);
+  assert.equal(player.getState().status, 'completed');
+
+  // 拖到第 2 帧：高亮应停在刚完成的第 2 步，解说同步，而不是整列失去高亮
+  player.seekTo(2);
+  let state = player.getState();
+  assert.equal(state.currentIndex, 2);
+  assert.equal(state.activeIndex, 1, '拖到第 2 帧应高亮第 2 行');
+  assert.equal(state.narration, '第二步', '解说应跟随拖到的帧');
+  assert.equal(state.status, 'paused', '拖动后应停住，不能显示为播放中');
+
+  // 拖到第 0 帧：没有任何高亮行
+  player.seekTo(0);
+  state = player.getState();
+  assert.equal(state.currentIndex, 0);
+  assert.equal(state.activeIndex, -1);
+
+  // 再拖回最后一帧
+  player.seekTo(3);
+  state = player.getState();
+  assert.equal(state.currentIndex, 3);
+  assert.equal(state.activeIndex, 2);
+  assert.equal(state.narration, '第三步');
+});
+
+test('player: 播放中拖动进度条会停住，不会自己继续往前播', async () => {
+  const clock = makeClock();
+  const host = new TestHost();
+  const player = createPlayer(clock);
+  const plan = normalizePlan({
+    summary: 's',
+    steps: [
+      { action: 'create', id: 's1', narration: '一', animate: false, elements: [rect({ id: 'a' })] },
+      { action: 'create', id: 's2', narration: '二', animate: false, elements: [rect({ id: 'b', x: 200 })] },
+      { action: 'create', id: 's3', narration: '三', animate: false, elements: [rect({ id: 'c', x: 400 })] },
+    ],
+  });
+  player.load(plan, host);
+  player.play();
+  await run(clock, 600);
+  assert.equal(player.getState().status, 'playing');
+
+  // 播放途中把进度条拖回第 0 帧：应停在暂停态，画面清空
+  player.seekTo(0);
+  assert.equal(player.getState().status, 'paused', '拖动后必须停住，不能继续播');
+  assert.equal(player.getState().currentIndex, 0);
+  assert.equal(host.live().length, 0);
+
+  // 之后没有任何东西再偷偷推进
+  await run(clock, 2000);
+  assert.equal(player.getState().currentIndex, 0, '拖动后位置必须保持不动');
+  assert.equal(host.live().length, 0, '画布不应自己长出新元素');
+  assert.equal(player.getState().status, 'paused');
+});
+
+/** 构造一个可控的假 streamText：每次调用返回不同的一版计划，并记录 AI 看到的画布 */
+const makeFakeStreamText = () => {
+  const seen: number[] = [];
+  const responses: unknown[] = [];
+  const fn = (opts: { prompt?: string }) => {
+    const text = String(opts.prompt ?? '');
+    const empty = text.includes('当前画布为空');
+    seen.push(empty ? 0 : (text.match(/- id="/g) || []).length);
+    const round = seen.length;
+    const out = JSON.stringify({
+      summary: `第 ${round} 版`,
+      steps: [
+        {
+          id: 's1',
+          action: 'create',
+          narration: `第 ${round} 版第一步`,
+          animate: false,
+          elements: [rect({ id: `r${round}`, x: 100 + (round - 1) * 60 })],
+        },
+      ],
+    });
+    responses.push(out);
+    const parts = [{ type: 'text-delta', text: out }];
+    return {
+      fullStream: {
+        [Symbol.asyncIterator]() {
+          let i = 0;
+          return {
+            next: async () =>
+              i < parts.length
+                ? { value: parts[i++], done: false }
+                : { value: undefined, done: true },
+          };
+        },
+      },
+      text: Promise.resolve(out),
+    };
+  };
+  return { fn: fn as unknown as GeneratePlanOptions['generate'], seen };
+};
+
+test('单步：点「下一步」只走一步，然后停住', async () => {
+  const clock = makeClock();
+  const host = new TestHost();
+  const player = createPlayer(clock);
+  const plan = normalizePlan({
+    summary: 's',
+    steps: [
+      { action: 'create', id: 's1', narration: '一', animate: false, elements: [rect({ id: 'a' })] },
+      { action: 'create', id: 's2', narration: '二', animate: false, elements: [rect({ id: 'b', x: 200 })] },
+      { action: 'create', id: 's3', narration: '三', animate: false, elements: [rect({ id: 'c', x: 400 })] },
+    ],
+  });
+  player.load(plan, host);
+  assert.equal(player.getState().status, 'idle');
+
+  player.next();
+  await run(clock, 800);
+  assert.equal(player.getState().currentIndex, 1, '单步只应推进一帧');
+  assert.equal(host.live().length, 1);
+  assert.equal(player.getState().status, 'paused', '单步后必须停住，不能继续播');
+
+  // 再走一步
+  player.next();
+  await run(clock, 800);
+  assert.equal(player.getState().currentIndex, 2);
+  assert.equal(player.getState().status, 'paused');
+
+  // 不会自己跑完
+  await run(clock, 2000);
+  assert.equal(player.getState().currentIndex, 2, '不点下一步就不能自己往下走');
+});
+
+test('倍速：真的加快落笔动画，而不是只影响等待步骤', async () => {
+  const makeAt = async (speed: number) => {
+    const clock = makeClock();
+    const host = new TestHost();
+    const player = createPlayer(clock);
+    const plan = normalizePlan({
+      summary: 's',
+      steps: [
+        {
+          action: 'create',
+          id: 's1',
+          narration: '画圆',
+          elements: [{ type: 'ellipse', x: 0, y: 0, width: 200, height: 200 }],
+        },
+      ],
+    });
+    player.load(plan, host);
+    player.setSpeed(speed);
+    player.play();
+    // 固定推进 300ms，看完成了多少
+    await run(clock, 300, 25);
+    return player.getState().progress;
+  };
+
+  const slow = await makeAt(0.5);
+  const normal = await makeAt(1);
+  const fast = await makeAt(3);
+
+  assert.ok(slow < normal, `0.5x 应比 1x 慢（${slow} vs ${normal}）`);
+  assert.ok(normal < fast, `3x 应比 1x 快（${normal} vs ${fast}）`);
+});
+
+test('重画：残留的上一版会被 AI 看到，所以重画前必须清干净', async () => {
+  const { fn, seen } = makeFakeStreamText();
+
+  // ① 不清理直接重画：AI 会看到上一版的元素（这正是要避免的）
+  await generateDrawPlan({
+    prompt: '画一个流程图',
+    elements: [rect({ id: 'r1' }), rect({ id: 'r2' })],
+    generate: fn,
+  });
+
+  // ② 重画前恢复到基线（本次 AI 开始画之前的画布），再重新规划
+  await generateDrawPlan({
+    prompt: '画一个流程图',
+    elements: [],
+    generate: fn,
+  });
+
+  assert.deepEqual(seen, [2, 0], '没有清理时 AI 看到 2 个残留元素；清理后应为空画布');
 });
 
 test('模型记忆：每个 API 分别记住自己选过的模型', () => {

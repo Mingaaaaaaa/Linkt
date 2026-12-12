@@ -123,6 +123,9 @@ export class AIPlanPlayer {
   }[] = [];
   /** 本次会话中由 create 步骤创建的所有元素 id */
   private sessionCreated = new Set<string>();
+  /** 单步模式：执行完这一步后停下来，而不是继续往下播 */
+  private stepOnce = false;
+
   /** 正在播放但尚未完成的步骤 */
   private pending: {
     step: AIStep;
@@ -241,6 +244,7 @@ export class AIPlanPlayer {
 
   play() {
     if (!this.plan || !this.host) return;
+    this.stepOnce = false;
     if (this.state.status === 'playing' || this.state.status === 'error')
       return;
 
@@ -256,6 +260,7 @@ export class AIPlanPlayer {
   /** 回到第一帧并重新播放（保留回滚记录，可再次整体撤销） */
   restart() {
     if (!this.plan) return;
+    this.stepOnce = false;
     this.abortCurrent();
     // 逆序撤销所有已执行步骤，回到绘制前的画布
     for (let i = this.executed.length - 1; i >= 0; i--) {
@@ -289,21 +294,44 @@ export class AIPlanPlayer {
     else this.play();
   }
 
-  /** 单步：暂停状态下立即完成当前帧（如有），或执行下一帧 */
+  /**
+   * 单步：只执行一步，执行完就停下。
+   * 之前这里会把状态设成 playing，于是点一次「下一步」就一路播到底，
+   * 必须再点暂停才能断住——和「单步」的语义正好相反。
+   */
   next() {
     if (!this.plan || !this.host) return;
     if (this.state.status === 'completed' || this.state.status === 'error')
       return;
+    if (this.state.currentIndex >= this.plan.steps.length) return;
+
+    // 正在播/暂停在中途：先把当前这一帧收尾，再按单步继续
     if (this.pending) {
+      this.stepOnce = true;
       this.completeCurrentStep();
       return;
     }
+    this.stepOnce = true;
     this.emit({ status: 'playing' });
     this.advance();
   }
 
   setSpeed(speed: number) {
-    this.emit({ speed: Math.min(4, Math.max(0.25, speed)) });
+    const nextSpeed = Math.min(4, Math.max(0.25, speed));
+    const previousSpeed = this.state.speed;
+    if (nextSpeed === previousSpeed) return;
+
+    /*
+     * 动画进度是按「(now - startedAt) * speed」算的。中途改倍速时，
+     * 如果只改 speed，已经走过的那段时间会被重新缩放，画面会突然跳一下。
+     * 这里把 startedAt 平移到「等效进度点」上，切换倍速不会跳变。
+     */
+    if (this.pending && previousSpeed > 0) {
+      const now = this.now();
+      const consumed = (now - this.pending.ctx.startedAt) * previousSpeed;
+      this.pending.ctx.startedAt = now - consumed / nextSpeed;
+    }
+    this.emit({ speed: nextSpeed });
   }
 
   /**
@@ -469,9 +497,13 @@ export class AIPlanPlayer {
     const targetIndex = Math.max(0, Math.min(total, Math.round(index)));
 
     // 中止当前未完成的帧与定时器，避免它们继续改动画布
+    // （abortCurrent 会撤销未完成帧并清空 rAF / 定时器集合）
+    this.stepOnce = false;
     this.abortCurrent();
-    for (const timer of this.pendingTimers) clearTimeout(timer);
-    this.pendingTimers.clear();
+
+    // 拖动前先把「重播 / 单步」的进行中标记复位：
+    // 否则停下这一刻状态栏仍会显示“AI 正在绘制”。
+    if (this.state.status === 'playing') this.state.status = 'paused';
 
     const current = this.executed.length;
 
@@ -495,10 +527,15 @@ export class AIPlanPlayer {
 
     this.emit({
       currentIndex: this.executed.length,
-      activeIndex: -1,
+      // 拖到第 n 帧 = 恰好看完前 n 步：高亮停在刚完成的那一步，
+      // 这样步骤列表与进度条指的是同一帧，而不是全部失去高亮
+      activeIndex: activeIndexOf(this.executed.length),
       progress: 1,
       pen: null,
-      status: this.state.status === 'playing' ? 'paused' : this.state.status,
+      status: 'paused',
+      awaitingMore: false,
+      narration: narrationAt(this.plan, this.executed.length),
+      actionText: '',
     });
   }
 
@@ -794,7 +831,8 @@ export class AIPlanPlayer {
 
     const frame = () => {
       if (this.destroyed || this.state.status !== 'playing') return;
-      const elapsed = this.now() - ctx.startedAt;
+      // 倍速通过"虚拟时间"生效：2x 时动画经过的时间翻倍，落笔自然快一倍
+      const elapsed = (this.now() - ctx.startedAt) * this.state.speed;
 
       let done = 0;
       let pen: PenState | null = null;
@@ -875,7 +913,10 @@ export class AIPlanPlayer {
 
     const frame = () => {
       if (this.destroyed || this.state.status !== 'playing') return;
-      const raw = Math.min(1, (this.now() - ctx.startedAt) / total);
+      const raw = Math.min(
+        1,
+        ((this.now() - ctx.startedAt) * this.state.speed) / total,
+      );
       const t = easeOutCubic(raw);
 
       if (interpolatable.length > 0) {
@@ -980,6 +1021,13 @@ export class AIPlanPlayer {
       return;
     }
 
+    // 单步模式：这一步做完了就停，等用户再点一次
+    if (this.stepOnce) {
+      this.stepOnce = false;
+      this.emit({ status: 'paused', pen: null });
+      return;
+    }
+
     if (this.state.status === 'playing') {
       const timer = setTimeout(() => {
         this.pendingTimers.delete(timer);
@@ -996,8 +1044,8 @@ export class AIPlanPlayer {
       activeIndex: -1,
       progress: 1,
       pen: null,
-      narration:
-        '绘制完成！可以继续手动画布，或用 ⌘Z / Ctrl+Z 撤销这次 AI 绘制。',
+      // 保留最后一步的解说：状态栏已经显示「已完成」，再重复一遍是废话
+      narration: narrationAt(this.plan, this.executed.length),
       actionText: '',
     });
     this.host?.setFocus?.(null);
@@ -1010,6 +1058,17 @@ const withoutId = <T extends Record<string, unknown>>(
 ): Partial<ExcalidrawElement> => {
   const { id: _id, ...rest } = value;
   return rest as Partial<ExcalidrawElement>;
+};
+
+/** 正在进行的步骤索引：0 = 尚未开始；i = 正在画第 i 步（1 基） */
+const activeIndexOf = (done: number) => done - 1;
+
+/** 停在某一帧时的解说：取刚刚完成的那一步 */
+const narrationAt = (plan: AIDrawPlan | null, done: number): string => {
+  if (!plan) return '';
+  if (done <= 0) return plan.summary || '准备开始绘制…';
+  const step = plan.steps[Math.min(done, plan.steps.length) - 1];
+  return step?.narration || plan.summary || '';
 };
 
 /** 笔尖在元素坐标系中的位置 */

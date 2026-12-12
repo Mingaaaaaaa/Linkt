@@ -121,21 +121,17 @@ export const AIDialog: React.FC<AIDialogProps> = ({
   // 缺哪一项，就在提示里写清楚，避免“填了还被说没配置”
   const missingFields = missingConnectionFields(connection);
 
-  // 未配置模型时，提交前先引导去配置
-  const [needsSetup, setNeedsSetup] = useState(false);
-
   const canSubmit = !isLoading && prompt.trim().length > 0;
 
   const handleSubmit = async () => {
     if (!prompt.trim()) return;
 
     // 没有可用的模型配置：不关对话框，直接引导去设置
+    // （模型栏已经写明缺哪几项，这里不再额外弹一句重复的提示）
     if (!configured || !onOpenModelSettings) {
-      setNeedsSetup(true);
       onOpenModelSettings?.();
       return;
     }
-    setNeedsSetup(false);
 
     const text = prompt.trim();
 
@@ -479,12 +475,6 @@ export const AIDialog: React.FC<AIDialogProps> = ({
             </>
           )}
         </div>
-
-        {needsSetup && !configured ? (
-          <div className="lk-alert lk-alert-danger">
-            请先完成模型配置，再开始绘制
-          </div>
-        ) : null}
 
         {isLoading && (
           <div className="lk-ai-loading">

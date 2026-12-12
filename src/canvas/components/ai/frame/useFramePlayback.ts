@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCanvasStore } from '../../../../store';
 import type { ExcalidrawElement } from '../../../types';
+import type { GeneratePlanOptions } from './aiService';
 import { generateDrawPlan } from './aiService';
 import { markVisible } from './elementFactory';
 import { normalizePlan } from './normalize';
@@ -37,6 +38,11 @@ const INITIAL_STATE: PlaybackState = {
   pen: null,
 };
 
+/** 仅开发环境：在 window 手柄上注入的假生成函数 */
+const debugGenerateRef: { current: GeneratePlanOptions['generate'] | null } = {
+  current: null,
+};
+
 /**
  * 把 AIPlanPlayer 接到 zustand store / 历史记录 / 协同服务上。
  */
@@ -49,6 +55,18 @@ export const useFramePlayback = ({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pen, setPen] = useState<PenState | null>(null);
+  /** 本次会话的原始需求，供「重画」复用 */
+  const [lastPrompt, setLastPrompt] = useState<string | null>(null);
+  /** 本次 AI 绘制开始前的画布快照，重画时先恢复到它 */
+  const baseSnapshotRef = useRef<ExcalidrawElement[] | null>(null);
+  /** 最新的 start，供开发手柄调用（避免闭包拿到旧的） */
+  const startRef = useRef<(prompt: string) => Promise<void>>(
+    async () => undefined,
+  );
+  /**
+   * 仅开发环境：注入的假生成函数。
+   * 放在组件外，避免 effect 重建时把注入值丢掉。
+   */
 
   const collaborationRef = useRef(collaboration);
   collaborationRef.current = collaboration;
@@ -160,8 +178,14 @@ export const useFramePlayback = ({
         player.cancel();
         closeBatch();
       }
+      setLastPrompt(prompt);
       try {
         const elements = useCanvasStore.getState().elements;
+        /**
+         * AI 开始画之前的画布。重画时回到这里，避免上一版残留的元素
+         * 既挡在新图下面、又被当成「已有元素」喂给模型。
+         */
+        baseSnapshotRef.current = elements.map((el) => ({ ...el }));
 
         /**
          * 增量播放：计划还在流式返回，前几步已经画出来了。
@@ -206,6 +230,11 @@ export const useFramePlayback = ({
           finalPlan = await generateDrawPlan({
             prompt,
             elements,
+            viewport: (() => {
+              const s = useCanvasStore.getState();
+              return { width: s.width, height: s.height };
+            })(),
+            generate: debugGenerateRef.current ?? undefined,
             onSummary: (summary) => {
               planSummary = summary;
             },
@@ -247,10 +276,57 @@ export const useFramePlayback = ({
     [host, openBatch, closeBatch, getPlayer],
   );
 
+  /**
+   * 重画：同一句需求，让 AI 重新生成一版。
+   *
+   * 先把画布恢复到「本次 AI 开始画之前」的状态，再重新规划——
+   * 否则上一版会残留在画布上，而且会被当作已有元素喂给模型，
+   * 越重画越乱。
+   */
+  const regenerate = useCallback(async () => {
+    const prompt = lastPrompt;
+    if (!prompt) return;
+    const store = useCanvasStore.getState();
+    if (batchOpenRef.current) {
+      store.endHistoryBatch();
+      batchOpenRef.current = false;
+    }
+    // 先打断当前播放并释放播放器的回滚记录
+    getPlayer().commit();
+    const base = baseSnapshotRef.current;
+    if (base) {
+      store.replaceAllElements(base.map((el) => ({ ...el })));
+    }
+    await start(prompt);
+  }, [getPlayer, start, lastPrompt]);
+
+  /** 撤销这一次重画，回到重画前的画面（重画效果更差时的退路） */
+  const undoRegenerate = useCallback(() => {
+    const player = getPlayer();
+    player.commit();
+    closeBatch();
+    useCanvasStore.getState().undo();
+  }, [getPlayer, closeBatch]);
+
+  startRef.current = start;
+
   const play = useCallback(() => {
     const player = getPlayer();
-    if (player.getState().status === 'completed') return;
-    if (player.getState().status === 'error') return;
+    const status = player.getState().status;
+    if (status === 'playing') return;
+    if (status === 'error') return;
+    /**
+     * 播放完成 / 已停止后再点「重播」：要真正回到第一帧重新画。
+     * 这里必须绕开「完成后 play() 直接返回」的保护，
+     * 否则点击重播没有任何反应（历史 bug）。
+     */
+    if (status === 'completed' || status === 'cancelled') {
+      if (player.getPlan() && player.getExecutedCount() > 0) {
+        openBatch();
+        player.restart();
+      }
+      return;
+    }
     openBatch();
     player.play();
   }, [openBatch, getPlayer]);
@@ -281,6 +357,7 @@ export const useFramePlayback = ({
           .getState()
           .elements.map((el) => ({ ...el }));
       }
+      // 拖动 = 把播放位置整体挪到该帧；下面的步骤列表随之同步高亮
       getPlayer().seekTo(index);
     },
     [getPlayer],
@@ -357,8 +434,49 @@ export const useFramePlayback = ({
     [state.status, state.currentIndex],
   );
 
+  /**
+   * 开发环境把播放器挂到 window 上，方便在没有 API Key 的情况下
+   * 用一段固定计划验证播放 / 重播 / 拖动进度条。
+   */
+  useEffect(() => {
+    if (!import.meta.env.DEV) return;
+    const debug = window as unknown as {
+      __lkFramePlayback?: {
+        player: AIPlanPlayer;
+        load: (p: AIDrawPlan) => void;
+        setGenerate: (fn: GeneratePlanOptions['generate']) => void;
+        start: (prompt: string) => void;
+      };
+    };
+    const player = getPlayer();
+    debug.__lkFramePlayback = {
+      player,
+      load: (nextPlan) => {
+        openBatch();
+        player.load(nextPlan, host);
+        setPlan(nextPlan);
+      },
+      /** 注入假的生成函数，便于在没有 API Key 的情况下验证重画流程 */
+      setGenerate: (fn: GeneratePlanOptions['generate']) => {
+        debugGenerateRef.current = fn;
+      },
+      /** 直接走 start（跳过对话框的连通性校验） */
+      start: (prompt: string) => {
+        void startRef.current(prompt);
+      },
+    };
+    return () => {
+      debug.__lkFramePlayback = undefined;
+    };
+  }, [getPlayer, host, openBatch]);
+
   return {
     player: getPlayer(),
+    /** 可重画：已经有需求，且当前没有在生成中 */
+    canRegenerate: !!lastPrompt && !isLoading,
+    lastPrompt,
+    regenerate,
+    undoRegenerate,
     plan,
     state,
     pen,
@@ -381,6 +499,12 @@ export const useFramePlayback = ({
     hasSession: !!plan || isLoading,
     batchOpen: () => batchOpenRef.current,
     closeBatch,
+    debugLoad: (nextPlan: AIDrawPlan) => {
+      const player = getPlayer();
+      openBatch();
+      player.load(nextPlan, host);
+      setPlan(nextPlan);
+    },
   };
 };
 

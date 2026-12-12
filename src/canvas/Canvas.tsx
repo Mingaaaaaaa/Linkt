@@ -551,25 +551,35 @@ export const Canvas: React.FC<CanvasProps> = ({
   framePlaybackRef.current = framePlayback;
 
   // AI 逐帧绘制面板快捷键：空格 播放/暂停、→ 下一步
+  // 依赖 ref 而不是 framePlayback：控制器每次渲染都是新对象，
+  // 直接依赖会导致监听被反复卸载重装。
+  const spacePressedRef = useRef(isSpacePressed);
+  spacePressedRef.current = isSpacePressed;
+
   useEffect(() => {
     const handleFrameKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
+      // 焦点在进度条上时，方向键应该留给进度条自己微调帧
+      if (target?.classList?.contains('aif-scrubber')) return;
+      // 表单控件里的空格 / 方向键属于该控件本身，不能被播放快捷键抢走
       if (
         target &&
         (target.tagName === 'INPUT' ||
           target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
           target.isContentEditable)
       ) {
         return;
       }
-      if (!framePlayback.hasSession) return;
-      const status = framePlayback.state.status;
+      const playback = framePlaybackRef.current;
+      if (!playback?.hasSession) return;
+      const status = playback.state.status;
 
-      if (e.key === ' ' && !isSpacePressed) {
+      if (e.key === ' ' && !spacePressedRef.current) {
         // 播放中：空格暂停；暂停时：空格继续
         if (status === 'playing') {
           e.preventDefault();
-          framePlayback.pause();
+          playback.pause();
         }
         // 注意：暂停状态下不抢占空格，避免与画布的“按住空格平移”冲突，
         // 继续播放请点击播放按钮或按 →。
@@ -581,13 +591,13 @@ export const Canvas: React.FC<CanvasProps> = ({
         (status === 'playing' || status === 'paused' || status === 'idle')
       ) {
         e.preventDefault();
-        framePlayback.next();
+        playback.next();
       }
     };
 
     window.addEventListener('keydown', handleFrameKeyDown);
     return () => window.removeEventListener('keydown', handleFrameKeyDown);
-  }, [framePlayback, isSpacePressed]);
+  }, []);
 
   // 添加样式面板状态
   const [showStylePanel, setShowStylePanel] = useState(false);
@@ -1504,6 +1514,8 @@ export const Canvas: React.FC<CanvasProps> = ({
           onCancel={framePlayback.cancel}
           onRollback={framePlayback.rollback}
           onCommit={framePlayback.commit}
+          onRegenerate={framePlayback.regenerate}
+          canRegenerate={framePlayback.canRegenerate}
           onClose={framePlayback.close}
         />
       )}

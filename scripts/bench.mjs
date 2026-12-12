@@ -49,6 +49,14 @@ if (typeof globalThis.localStorage === 'undefined') {
   };
 }
 if (typeof globalThis.window === 'undefined') globalThis.window = globalThis;
+// The renderer resolves its background through the theme module (prefers-color-scheme).
+if (typeof globalThis.window.matchMedia !== 'function') {
+  globalThis.window.matchMedia = (query) => ({
+    matches: false, media: query, onchange: null,
+    addEventListener() {}, removeEventListener() {},
+    addListener() {}, removeListener() {}, dispatchEvent() { return false; },
+  });
+}
 
 const load = createLoader(ROOT, SRC);
 

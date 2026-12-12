@@ -241,10 +241,35 @@ export const normalizePlan = (raw: unknown): AIDrawPlan => {
   return { summary, steps };
 };
 
-/** 在提示词中注入已有画布元素摘要 */
-export const buildCanvasContext = (elements: readonly ExcalidrawElement[]) => {
-  const brief = elements
-    .filter((el) => !el.isDeleted)
+export interface CanvasViewport {
+  width: number;
+  height: number;
+}
+
+/**
+ * 在提示词中注入画布上下文。
+ *
+ * 关键点：不仅列出已有元素，还要告诉模型**哪些区域已经被占用**、
+ * 以及新图形可以画在哪。否则模型只能瞎猜位置，画出互相重叠的图。
+ */
+export const buildCanvasContext = (
+  elements: readonly ExcalidrawElement[],
+  viewport?: CanvasViewport,
+) => {
+  const live = elements.filter((el) => !el.isDeleted);
+
+  const viewSize = viewport
+    ? `当前可视画布区域约 ${Math.round(viewport.width)} x ${Math.round(
+        viewport.height,
+      )} 像素；这是**无限画布**，坐标可以超出这个范围，也可以为负数。`
+    : '这是**无限画布**，坐标可以为负数，不受屏幕尺寸限制。';
+
+  if (live.length === 0) {
+    return `${viewSize}
+当前画布为空，你可以自由构图。建议整体范围不要超过可视区域，以便用户一眼看到。`;
+  }
+
+  const brief = live
     .slice(0, 40)
     .map(
       (el) =>
@@ -254,8 +279,47 @@ export const buildCanvasContext = (elements: readonly ExcalidrawElement[]) => {
           el.text ? ` text="${el.text.slice(0, 40)}"` : ''
         }`,
     );
-  if (brief.length === 0) return '当前画布为空。';
-  return `当前画布已有元素（按层级从下到上）:\n${brief.join('\n')}\n
+
+  // 已有内容的整体占用范围：新图形必须避开这块
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const el of live) {
+    minX = Math.min(minX, el.x);
+    minY = Math.min(minY, el.y);
+    maxX = Math.max(maxX, el.x + el.width);
+    maxY = Math.max(maxY, el.y + el.height);
+  }
+  const box = {
+    x1: Math.round(minX),
+    y1: Math.round(minY),
+    x2: Math.round(maxX),
+    y2: Math.round(maxY),
+  };
+  const gap = 80;
+  const suggestions = [
+    `右侧空白区：x >= ${box.x2 + gap}`,
+    `下方空白区：y >= ${box.y2 + gap}`,
+    `左侧空白区：x <= ${box.x1 - gap}（坐标为负也没关系）`,
+    `上方空白区：y <= ${box.y1 - gap}（坐标为负也没关系）`,
+  ];
+
+  const more =
+    live.length > 40
+      ? `\n（画布上还有 ${live.length - 40} 个元素未逐一列出，它们都在上述占用范围内）`
+      : '';
+
+  return `${viewSize}
+
+当前画布已有 ${live.length} 个元素（按层级从下到上）:
+${brief.join('\n')}${more}
+
+【占用区域】已有内容整体占据的范围是 x ${box.x1}~${box.x2}, y ${box.y1}~${box.y2}。
+你新画的内容，其**整体外接矩形**不得与这个范围重叠，且之间至少留出 ${gap}px 空隙。
+可选的空白区域（任选其一，把新图形完整放进去即可）:
+${suggestions.map((s) => `  - ${s}`).join('\n')}
+
 如果用户要求修改/移动/删除已有元素，请在步骤中使用上述元素的 id 作为 target。`;
 };
 

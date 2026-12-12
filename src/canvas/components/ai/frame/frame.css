@@ -119,42 +119,6 @@
   }
 }
 
-/* 进度 */
-.aif-progress {
-  position: relative;
-  height: 6px;
-  border-radius: var(--lk-radius-pill);
-  background: var(--lk-surface-muted);
-}
-
-.aif-progress-native {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  opacity: 0;
-  pointer-events: none;
-  appearance: none;
-}
-
-.aif-progress-fill {
-  height: 100%;
-  border-radius: var(--lk-radius-pill);
-  background: linear-gradient(90deg, var(--lk-accent), #a78bfa);
-  transition: width 0.12s linear;
-}
-
-.aif-progress-segments {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  pointer-events: none;
-}
-
-.aif-progress-segment {
-  flex: 1;
-  border-right: 1px solid var(--lk-surface);
-}
-
 .aif-progress-meta {
   display: flex;
   justify-content: space-between;
@@ -167,7 +131,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  min-height: 40px;
+  min-height: 38px;
 }
 
 .aif-action-text {
@@ -196,6 +160,26 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/*
+ * 结果处置行：本次绘制留下的东西怎么办。
+ * 与下面的回放控制用一条细线隔开——上半是「决定」，下半是「回看」。
+ */
+.aif-controls-outcome {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--lk-border);
+}
+
+/* 回放控制行：怎么看已经画好的内容 */
+.aif-controls-playback {
+  padding-top: 2px;
+}
+
+.aif-speed-label {
+  color: var(--lk-text-muted);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .aif-btn {
@@ -270,15 +254,35 @@
   flex: 1;
 }
 
+/* 倍速：按内容自适应，不再固定 92px（「1x」被撑得很空） */
 .aif-speed-wrap {
-  width: 92px;
+  display: flex;
   flex: none;
+  align-items: center;
+  gap: 6px;
 }
 
 .aif-speed-wrap .lk-select2-trigger {
+  gap: 4px;
+  width: auto;
+  min-width: 0;
   height: 32px;
-  padding: 0 8px;
+  padding: 0 6px 0 10px;
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * 触发器收窄后，弹层不能再跟着它变成 50px 宽，
+ * 否则「0.5x」放不下会被省略成「0…」。给弹层一个能容纳选项的宽度。
+ */
+.aif-speed-wrap .lk-select2-popup {
+  width: max-content;
+  min-width: 76px;
+}
+
+.aif-speed-wrap .lk-select2-option {
+  padding: 7px 12px;
 }
 
 .aif-speed {
@@ -301,23 +305,48 @@
 
 /* 步骤列表 */
 .aif-steps {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  max-height: 128px;
-  padding-right: 2px;
+  gap: 1px;
+  max-height: 175px;
+  padding: 3px 0;
   overflow-y: auto;
+  /* 隐藏滚动条，但仍可滚动 */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.aif-steps::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 .aif-step {
   display: flex;
   align-items: flex-start;
   gap: 8px;
+  width: 100%;
   padding: 4px 6px;
+  border: 0;
   border-radius: var(--lk-radius-sm);
+  background: transparent;
   color: var(--lk-text-muted);
+  font-family: inherit;
   font-size: 12px;
   line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--lk-duration) var(--lk-ease);
+}
+
+.aif-step:hover {
+  background: var(--lk-surface-muted);
+}
+
+.aif-step:focus-visible {
+  outline: 2px solid var(--lk-accent);
+  outline-offset: -2px;
 }
 
 .aif-step-active {
@@ -492,4 +521,17 @@
   background: var(--lk-accent);
   box-shadow: var(--lk-shadow-sm);
   cursor: grab;
+}
+
+/* 绘制中的轻量状态行：只报第几步，不放会抖的进度条 */
+.aif-playing-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 18px;
+}
+
+.aif-status-hint {
+  color: var(--lk-text-muted);
+  font-size: 11px;
 }

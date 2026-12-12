@@ -43,6 +43,15 @@ const installStorage = (seed = null) => {
   };
 };
 if (typeof globalThis.window === 'undefined') globalThis.window = globalThis;
+// The renderer resolves the background through the theme module, which reads matchMedia.
+if (typeof globalThis.window.matchMedia !== 'function') {
+  globalThis.window.matchMedia = (query) => ({
+    matches: false, media: query, onchange: null,
+    addEventListener() {}, removeEventListener() {},
+    addListener() {}, removeListener() {}, dispatchEvent() { return false; },
+  });
+  if (typeof globalThis.matchMedia !== 'function') globalThis.matchMedia = globalThis.window.matchMedia;
+}
 
 // ---------------------------------------------------------------- Scene
 {
@@ -164,6 +173,15 @@ if (typeof globalThis.window === 'undefined') globalThis.window = globalThis;
     };
   }
   if (typeof globalThis.window === 'undefined') globalThis.window = globalThis;
+// The renderer resolves the background through the theme module, which reads matchMedia.
+if (typeof globalThis.window.matchMedia !== 'function') {
+  globalThis.window.matchMedia = (query) => ({
+    matches: false, media: query, onchange: null,
+    addEventListener() {}, removeEventListener() {},
+    addListener() {}, removeListener() {}, dispatchEvent() { return false; },
+  });
+  if (typeof globalThis.matchMedia !== 'function') globalThis.matchMedia = globalThis.window.matchMedia;
+}
   const scenarios = 60;
   const r = rng(2024);
   const oldStore = await oldLoad('store/index.ts').then((m) => m.useCanvasStore);

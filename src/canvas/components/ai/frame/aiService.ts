@@ -2,6 +2,7 @@ import type { ExcalidrawElement } from '../../../types';
 import { describeAIError, getCurrentModel } from '../config';
 import type { StreamTextFn } from '../generate';
 import { getStreamText } from '../generate';
+import type { CanvasViewport } from './normalize';
 import { buildCanvasContext, normalizePlan } from './normalize';
 import { STEP_PLAN_SYSTEM_PROMPT } from './prompt';
 import { createPlanStreamParser } from './streamPlan';
@@ -30,6 +31,8 @@ export const extractJson = (text: string): unknown => {
 export interface GeneratePlanOptions {
   prompt: string;
   elements: readonly ExcalidrawElement[];
+  /** 当前可视画布尺寸，用于让模型知道该画多大 */
+  viewport?: CanvasViewport;
   /** 注入自定义生成函数，便于测试 */
   generate?: StreamTextFn;
   /**
@@ -45,12 +48,14 @@ export interface GeneratePlanOptions {
 export const generateDrawPlan = async ({
   prompt,
   elements,
+  viewport,
   generate,
   onStep,
   onSummary,
 }: GeneratePlanOptions): Promise<AIDrawPlan> => {
-  const model = getCurrentModel();
-  if (!model) {
+  // 注入了自定义生成函数（测试 / 预览）时不需要真实模型配置
+  const model = generate ? null : getCurrentModel();
+  if (!generate && !model) {
     throw new Error('AI 配置不完整，请先填写 API 地址、Key 和模型名');
   }
 
@@ -62,12 +67,14 @@ export const generateDrawPlan = async ({
     onStep?.(step, index);
   });
 
-  const result = streamText({
-    model,
-    system: STEP_PLAN_SYSTEM_PROMPT,
-    prompt: `${buildCanvasContext(elements)}
+  const userPrompt = `${buildCanvasContext(elements, viewport)}
 
-用户需求: ${prompt}`,
+用户需求: ${prompt}`;
+  const result = streamText({
+    // model 仅在真实调用时必有；注入自定义生成器时由调用方负责
+    model: model as NonNullable<typeof model>,
+    system: STEP_PLAN_SYSTEM_PROMPT,
+    prompt: userPrompt,
   });
 
   let full = '';
