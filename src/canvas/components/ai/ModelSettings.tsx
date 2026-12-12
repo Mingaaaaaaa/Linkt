@@ -6,12 +6,15 @@ import { Select } from '../../../ui/Select';
 import {
   type AIConnection,
   type ApiProtocol,
+  applyRememberedModel,
   BASE_URL_PRESETS,
   getConnection,
+  getRememberedModel,
   isConnectionComplete,
   listModels,
   missingConnectionFields,
   PROTOCOL_LABELS,
+  rememberModel,
   setConnection as saveConnectionToStorage,
   testConnection,
 } from './config';
@@ -72,7 +75,7 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
     setLastOpen(open);
     if (open) {
       const stored = getConnection();
-      setDraft(stored);
+      setDraft(stored.model ? stored : applyRememberedModel(stored));
       setError(null);
       setSaved(false);
       setTestResult(null);
@@ -85,7 +88,21 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
   }
 
   const patch = (next: Partial<AIConnection>) => {
-    setDraft((prev) => ({ ...prev, ...next }));
+    setDraft((prev) => {
+      let updated = { ...prev, ...next };
+
+      // 换了地址或协议：带出该 API 上次用过的模型，避免每次都要重选
+      if (next.baseURL !== undefined || next.protocol !== undefined) {
+        const remembered = getRememberedModel(updated);
+        if (remembered) updated = { ...updated, model: remembered };
+      }
+
+      // 选了模型就立刻记住（按 API 地址）
+      if (next.model !== undefined && next.model.trim()) {
+        rememberModel(updated, next.model);
+      }
+      return updated;
+    });
     setSaved(false);
     setTestResult(null);
     // 换地址或 Key 之后旧模型列表不再可信
@@ -104,6 +121,7 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
     // 当前填写的模型不在列表里时，自动选中第一个
     if (list && list.length > 0 && !list.includes(draft.model.trim())) {
       setDraft((prev) => ({ ...prev, model: list[0] }));
+      rememberModel(draft, list[0]);
       setSaved(false);
     }
   };
@@ -138,10 +156,16 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
   };
 
   const applyPreset = (preset: (typeof BASE_URL_PRESETS)[number]) => {
+    const protocol = preset.label === 'Anthropic' ? 'anthropic' : 'openai';
+    // 该地址用过的话，优先带出上次选过的模型
+    const remembered = getRememberedModel({
+      protocol,
+      baseURL: preset.baseURL,
+    });
     patch({
       baseURL: preset.baseURL,
-      model: preset.model,
-      protocol: preset.label === 'Anthropic' ? 'anthropic' : 'openai',
+      protocol,
+      model: remembered || preset.model,
     });
   };
 

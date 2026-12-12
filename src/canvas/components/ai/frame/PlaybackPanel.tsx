@@ -14,6 +14,8 @@ interface PlaybackPanelProps {
   onSpeedChange: (speed: number) => void;
   /** 拖动进度条跳到指定步骤 */
   onSeek: (index: number) => void;
+  /** 拖动结束（松手），用于把整段拖动记录成一条撤销 */
+  onSeekCommit?: () => void;
   onCancel: () => void;
   onRollback: () => void;
   onCommit: () => void;
@@ -49,6 +51,7 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
   onNext,
   onSpeedChange,
   onSeek,
+  onSeekCommit,
   onCancel,
   onRollback,
   onCommit,
@@ -144,6 +147,8 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
                   step={1}
                   value={state.currentIndex}
                   onChange={(e) => onSeek(Number(e.target.value))}
+                  onPointerUp={() => onSeekCommit?.()}
+                  onKeyUp={() => onSeekCommit?.()}
                   aria-label="拖动以回退或前进到任意步骤"
                   title="拖动可回退到任意一帧"
                   style={{ ['--aif-fill' as string]: `${percent}%` }}

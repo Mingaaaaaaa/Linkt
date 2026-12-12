@@ -265,16 +265,46 @@ export const useFramePlayback = ({
   }, [openBatch, getPlayer]);
 
   /** 拖动进度条：跳到指定帧（可直接前后调整） */
+  /** 拖动开始前的画布快照，松手时用来记一条撤销 */
+  const seekSnapshotRef = useRef<ExcalidrawElement[] | null>(null);
+
+  /**
+   * 拖动进度条 = 真正撤销/重做画布内容。
+   * 拖动过程中的变化不单独记账，松手时把「拖动前 ↦ 拖动后」记为一条撤销，
+   * 这样拖完按 ⌘Z 可以整体回到拖动前。
+   */
   const seek = useCallback(
     (index: number) => {
-      const player = getPlayer();
-      if (player.getState().status === 'completed') {
-        // 播放完成后仍允许回退查看
+      if (!seekSnapshotRef.current) {
+        // 第一次拖动：记录起点
+        seekSnapshotRef.current = useCanvasStore
+          .getState()
+          .elements.map((el) => ({ ...el }));
       }
-      player.seekTo(index);
+      getPlayer().seekTo(index);
     },
     [getPlayer],
   );
+
+  /** 松手：把这段拖动记录成一条撤销 */
+  const seekCommit = useCallback(() => {
+    const before = seekSnapshotRef.current;
+    seekSnapshotRef.current = null;
+    if (!before) return;
+
+    const store = useCanvasStore.getState();
+    const after = store.elements;
+    // 没有实际变化就不记
+    const same =
+      before.length === after.length &&
+      before.every(
+        (el, i) => el.id === after[i].id && el.isDeleted === after[i].isDeleted,
+      );
+    if (same) return;
+
+    // 把「拖动前」的画布压入撤销栈：撤销即恢复拖动前的内容
+    store.pushHistorySnapshot(before);
+  }, []);
 
   const setSpeed = useCallback(
     (speed: number) => getPlayer().setSpeed(speed),
@@ -339,6 +369,7 @@ export const useFramePlayback = ({
     pause,
     next,
     seek,
+    seekCommit,
     setSpeed,
     cancel,
     rollback,

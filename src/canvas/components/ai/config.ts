@@ -194,6 +194,65 @@ export const setConnection = (connection: AIConnection): void => {
       model: normalize(connection.model),
     }),
   );
+  // 记住这个 API 选过的模型，下次切回来能带出
+  rememberModel(connection, normalize(connection.model));
+};
+
+/* ------------------------------------------------------------------ 按 API 记忆模型 */
+
+const MODEL_MEMORY_KEY = 'linkt_ai_model_memory';
+
+/** 记忆键：同一地址 + 协议视为同一个 API */
+const memoryKey = (connection: Pick<AIConnection, 'protocol' | 'baseURL'>) =>
+  `${connection.protocol}|${cleanBaseURL(connection.baseURL).toLowerCase()}`;
+
+const readModelMemory = (): Record<string, string> => {
+  try {
+    const raw = localStorage.getItem(MODEL_MEMORY_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+/** 读取某个 API 上次选过的模型 */
+export const getRememberedModel = (
+  connection: Pick<AIConnection, 'protocol' | 'baseURL'>,
+): string | null => {
+  if (!connection.baseURL.trim()) return null;
+  return readModelMemory()[memoryKey(connection)] ?? null;
+};
+
+/**
+ * 记住某个 API 选过的模型。
+ * 同时写回当前连接（若地址匹配），这样下次打开直接带出模型名。
+ */
+export const rememberModel = (
+  connection: Pick<AIConnection, 'protocol' | 'baseURL'>,
+  model: string,
+): void => {
+  const trimmed = model.trim();
+  if (!connection.baseURL.trim() || !trimmed) return;
+  const memory = readModelMemory();
+  memory[memoryKey(connection)] = trimmed;
+  try {
+    localStorage.setItem(MODEL_MEMORY_KEY, JSON.stringify(memory));
+  } catch {
+    // 存储满时忽略，不影响主流程
+  }
+};
+
+/**
+ * 切换地址/协议后，带出该 API 上次用过的模型；
+ * 没有记录则保持当前输入不变。
+ */
+export const applyRememberedModel = (
+  connection: AIConnection,
+): AIConnection => {
+  const remembered = getRememberedModel(connection);
+  if (!remembered || remembered === connection.model) return connection;
+  return { ...connection, model: remembered };
 };
 
 /** 配置是否完整（地址 / Key / 模型名都填写了，且不只是空白字符） */

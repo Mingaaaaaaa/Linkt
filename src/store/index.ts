@@ -64,6 +64,11 @@ interface CanvasStore extends AppState {
   /** Group a run of operations into a single undo entry. */
   beginHistoryBatch: () => void;
   endHistoryBatch: () => void;
+  /**
+   * 直接把一份快照压入撤销栈。
+   * 用于「事后补记」：例如拖动 AI 进度条已经改过画布，松手时把拖动前的状态记下来。
+   */
+  pushHistorySnapshot: (elements: ExcalidrawElement[]) => void;
 
   getElements: () => readonly ExcalidrawElement[];
   getNonDeletedElements: () => readonly NonDeletedExcalidrawElement[];
@@ -236,6 +241,17 @@ export const useCanvasStore = create<CanvasStore>()(
 
       endHistoryBatch: () =>
         set({ isCurrentlyRecording: false, redoStack: [] }),
+
+      pushHistorySnapshot: (elements) => {
+        set((state) => ({
+          undoStack: pushSnapshot(
+            state.undoStack,
+            cloneElements(elements),
+            HISTORY_LIMIT,
+          ),
+          redoStack: [],
+        }));
+      },
 
       startRecordingHistory: () => {
         const { elements, undoStack } = get();

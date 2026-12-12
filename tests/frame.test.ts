@@ -35,9 +35,11 @@ import { extractJson } from '../src/canvas/components/ai/frame/aiService.ts';
 import { normalizePlan } from '../src/canvas/components/ai/frame/normalize.ts';
 import {
   describeAIError,
+  getRememberedModel,
   isConnectionComplete,
   missingConnectionFields,
   resolveBaseURL,
+  setConnection,
 } from '../src/canvas/components/ai/config.ts';
 import { AIPlanPlayer } from '../src/canvas/components/ai/frame/player.ts';
 import type { PlaybackHost } from '../src/canvas/components/ai/frame/types.ts';
@@ -617,6 +619,55 @@ test('player: 播放完成后可以重播（回到第一帧重新画）', async 
   await run(clock, 1500);
   assert.equal(player.getState().status, 'completed', '重播应再次完成');
   assert.equal(host.live().length, 2, '重播后元素数量应恢复');
+});
+
+test('模型记忆：每个 API 分别记住自己选过的模型', () => {
+  const store = new Map<string, string>();
+  const original = globalThis.localStorage;
+  // 测试环境提供最小 localStorage
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => store.set(k, v),
+      removeItem: (k: string) => store.delete(k),
+      key: (i: number) => [...store.keys()][i] ?? null,
+      get length() {
+        return store.size;
+      },
+    },
+    configurable: true,
+    writable: true,
+  });
+
+  try {
+    const A = { protocol: 'openai' as const, baseURL: 'https://api.deepseek.com/v1' };
+    const B = { protocol: 'openai' as const, baseURL: 'https://openrouter.ai/api/v1' };
+
+    setConnection({ ...A, apiKey: 'k1', model: 'deepseek-chat' });
+    assert.equal(getRememberedModel(A), 'deepseek-chat');
+
+    setConnection({ ...B, apiKey: 'k2', model: 'openai/gpt-4o-mini' });
+    assert.equal(getRememberedModel(B), 'openai/gpt-4o-mini');
+    assert.equal(
+      getRememberedModel(A),
+      'deepseek-chat',
+      'B 的模型不应覆盖 A 的',
+    );
+
+    // 尾部斜杠视为同一 API
+    assert.equal(
+      getRememberedModel({ ...A, baseURL: 'https://api.deepseek.com/v1/' }),
+      'deepseek-chat',
+    );
+    // 不同协议分别记忆
+    assert.equal(getRememberedModel({ protocol: 'anthropic', baseURL: A.baseURL }), null);
+  } finally {
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: original,
+      configurable: true,
+      writable: true,
+    });
+  }
 });
 
 // ---------------------------------------------------------------- 运行

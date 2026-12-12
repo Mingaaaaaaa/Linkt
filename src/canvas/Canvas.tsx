@@ -1500,6 +1500,7 @@ export const Canvas: React.FC<CanvasProps> = ({
           onNext={framePlayback.next}
           onSpeedChange={framePlayback.setSpeed}
           onSeek={framePlayback.seek}
+          onSeekCommit={framePlayback.seekCommit}
           onCancel={framePlayback.cancel}
           onRollback={framePlayback.rollback}
           onCommit={framePlayback.commit}
