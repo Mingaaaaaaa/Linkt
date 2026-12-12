@@ -1,4 +1,5 @@
 import { resolveCanvasBackground } from '../ui/theme';
+import { isBoundArrow } from './core/arrowRouting';
 import type {
   AppState,
   ExcalidrawFreeDrawElement,
@@ -15,6 +16,12 @@ export enum ResizeHandle {
   BottomLeft = 'bl',
   Start = 'start',
   End = 'end',
+}
+
+/** 折线几何中的一个点（与 ArrowPoint 结构一致） */
+interface ArrowPoint {
+  x: number;
+  y: number;
 }
 
 /** rough.js 生成的形状（Drawable），可被 RoughCanvas.draw 直接绘制 */
@@ -51,9 +58,14 @@ const isAiHidden = (el: NonDeletedExcalidrawElement): boolean =>
   true;
 
 /** Everything that can change a rough-generated shape's geometry or appearance. */
-const shapeKey = (el: NonDeletedExcalidrawElement): string =>
-  `${el.id}\u0000${el.type}\u0000${el.width}\u0000${el.height}\u0000${el.strokeColor}\u0000` +
-  `${el.backgroundColor}\u0000${el.fillStyle}\u0000${el.strokeWidth}\u0000${el.roughness}\u0000${el.seed ?? 0}`;
+const shapeKey = (el: NonDeletedExcalidrawElement): string => {
+  const base =
+    `${el.id}\u0000${el.type}\u0000${el.width}\u0000${el.height}\u0000${el.strokeColor}\u0000` +
+    `${el.backgroundColor}\u0000${el.fillStyle}\u0000${el.strokeWidth}\u0000${el.roughness}\u0000${el.seed ?? 0}`;
+  // 折线（绑定箭头）的形状由 points 决定；未绑定箭头的 points 为空，key 与原来完全相同
+  if (el.type !== 'arrow' || !el.points || el.points.length < 3) return base;
+  return `${base}\u0000${el.points.map(([x, y]) => `${x},${y}`).join(';')}`;
+};
 
 /**
  * roughjs (~68 kB minified) is only needed to give shapes their hand-drawn look. It is
@@ -255,6 +267,23 @@ export class Renderer {
     };
   }
 
+  /**
+   * 箭头/线条的「折线几何」：场景坐标。
+   *
+   * - 绑定的箭头（带 startBinding / endBinding 或路由写出的多点路径）用 `points`
+   *   （相对元素外接盒），这样 A* 的每一个拐点都会被画出来；
+   * - 未绑定箭头 / 普通线条没有 points，仍然只有起点 (0,0) → 终点 (w,h)，
+   *   与原来的绘制方式完全一致。
+   */
+  private polylineOf(el: NonDeletedExcalidrawElement): ArrowPoint[] {
+    const points = el.points;
+    if (points && points.length >= 2) return points.map(([x, y]) => ({ x, y }));
+    return [
+      { x: 0, y: 0 },
+      { x: el.width, y: el.height },
+    ];
+  }
+
   /** Returns cached rough shapes for `el`, generating (and caching) them when needed. */
   private shapesFor(el: NonDeletedExcalidrawElement): RoughShape[] {
     const key = shapeKey(el);
@@ -283,13 +312,57 @@ export class Renderer {
         break;
       case 'line':
       case 'arrow':
-        shapes = [generator.line(0, 0, el.width, el.height, options)];
+        shapes = this.roughLineShapes(el, options);
         break;
       default:
         shapes = [];
     }
     this.shapeCache.set(key, { shapes, lastUsed: this.frame });
     return shapes;
+  }
+
+  /** 折线 → rough 线段集合（单段时与 generator.line(0,0,w,h) 完全相同） */
+  private roughLineShapes(
+    el: NonDeletedExcalidrawElement,
+    options: NonNullable<
+      Parameters<ReturnType<RoughModule['generator']>['line']>[4]
+    >,
+  ): RoughShape[] {
+    const generator = (roughModule as RoughModule).generator();
+    const points = this.polylineOf(el);
+    if (points.length === 2)
+      return [generator.line(0, 0, el.width, el.height, options)];
+    const shapes: RoughShape[] = [];
+    for (let i = 1; i < points.length; i++)
+      shapes.push(
+        generator.line(
+          points[i - 1].x,
+          points[i - 1].y,
+          points[i].x,
+          points[i].y,
+          { ...options, seed: (options.seed ?? 0) + i * 7919 },
+        ),
+      );
+    return shapes;
+  }
+
+  /**
+   * 绑定箭头用普通 canvas 折线绘制：拐点多、会跟着元素实时重算，
+   * 不生成 rough 形状，拖动元素时每帧都没有生成开销。
+   * 未绑定箭头仍走原来的 rough 路径（与旧渲染器逐条指令一致）。
+   */
+  private drawPlainPolyline(el: NonDeletedExcalidrawElement) {
+    const { ctx } = this;
+    const points = this.polylineOf(el);
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for (let i = 1; i < points.length; i++)
+      ctx.lineTo(points[i].x, points[i].y);
+    if (el.strokeWidth > 0) {
+      ctx.strokeStyle = el.strokeColor;
+      ctx.lineWidth = el.strokeWidth;
+      ctx.stroke();
+    }
   }
 
   /** Drops shapes that were not used recently, so long sessions do not leak memory. */
@@ -325,10 +398,15 @@ export class Renderer {
       (element.opacity !== undefined ? element.opacity : 100) / 100;
 
     switch (element.type) {
-      case 'rectangle':
-      case 'ellipse':
       case 'line':
       case 'arrow': {
+        if (isBoundArrow(element)) {
+          this.drawPlainPolyline(element);
+          const head = this.arrowheadAt(element);
+          if (head)
+            this.drawArrowhead(head.x, head.y, element.strokeColor, head.angle);
+          break;
+        }
         if (!this.roughCanvas) {
           // First paint before roughjs finished loading: draw the plain shape so
           // the canvas is never blank, then repaint in sketch style on arrival.
@@ -349,6 +427,18 @@ export class Renderer {
             element.height,
             element.strokeColor,
           );
+        break;
+      }
+      case 'rectangle':
+      case 'ellipse':
+      case 'diamond': {
+        // 菱形没有专门的 rough 形状，按外接矩形的手绘矩形绘制（可识别为菱形）
+        if (!this.roughCanvas) {
+          this.drawPlainShape(element);
+          break;
+        }
+        for (const shape of this.shapesFor(element))
+          this.roughCanvas.draw(shape);
         break;
       }
       case 'text':
@@ -387,6 +477,14 @@ export class Renderer {
       );
     } else if (element.type === 'rectangle') {
       ctx.rect(0, 0, element.width, element.height);
+    } else if (element.type === 'diamond') {
+      const w = element.width;
+      const h = element.height;
+      ctx.moveTo(w / 2, 0);
+      ctx.lineTo(w, h / 2);
+      ctx.lineTo(w / 2, h);
+      ctx.lineTo(0, h / 2);
+      ctx.closePath();
     } else {
       ctx.moveTo(0, 0);
       ctx.lineTo(element.width, element.height);
@@ -419,12 +517,36 @@ export class Renderer {
       ctx.fillText(lines[i], 0, i * lineHeight);
   }
 
+  /**
+   * 绑定箭头的箭头头部位置（元素局部坐标）与朝向。
+   * 朝向取最后一段的方向，保证折线的终点箭头指向正是入射方向。
+   */
+  private arrowheadAt(
+    el: NonDeletedExcalidrawElement,
+  ): { x: number; y: number; angle: number } | null {
+    const points = this.polylineOf(el);
+    const end = points[points.length - 1];
+    if (points.length === 1) return { x: end.x, y: end.y, angle: 0 };
+    const prev = points[points.length - 2];
+    return {
+      x: end.x,
+      y: end.y,
+      angle: Math.atan2(end.y - prev.y, end.x - prev.x),
+    };
+  }
+
   // 绘制箭头头部
-  private drawArrowhead(x: number, y: number, color: string) {
+  private drawArrowhead(
+    x: number,
+    y: number,
+    color: string,
+    angleOverride?: number,
+  ) {
     const { ctx } = this;
     const arrowSize = 10;
     ctx.fillStyle = color;
-    const angle = Math.atan2(y, x);
+    const angle =
+      angleOverride === undefined ? Math.atan2(y, x) : angleOverride;
     ctx.save();
     ctx.translate(x, y);
     ctx.beginPath();

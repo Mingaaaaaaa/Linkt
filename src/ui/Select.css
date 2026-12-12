@@ -166,3 +166,28 @@
   font-size: 12px;
   text-align: center;
 }
+
+/* 分组标题：不可选中，只做视觉分隔 */
+.lk-select2-group {
+  padding: 8px 10px 4px;
+  color: var(--lk-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  user-select: none;
+}
+
+.lk-select2-group:not(:first-child) {
+  border-top: 1px solid var(--lk-border);
+  margin-top: 4px;
+}
+
+/* 自定义值兜底：搜索不到时使用输入内容 */
+.lk-select2-option.is-custom {
+  color: var(--lk-accent);
+}
+
+.lk-select2-option.is-custom .lk-select2-option-label {
+  font-family: var(--lk-font);
+}

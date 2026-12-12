@@ -1,3 +1,5 @@
+import { rerouteBoundArrow } from '../../../core/arrowRouting';
+import { createBoundArrow, createText } from '../../../ElementUtils';
 import type { ExcalidrawElement } from '../../../types';
 import {
   createElementFromAI,
@@ -73,6 +75,7 @@ const ACTION_TEXT: Record<string, string> = {
   update: '正在调整',
   move: '正在移动',
   delete: '正在擦除',
+  connect: '正在连接',
   wait: '思考中',
 };
 
@@ -475,6 +478,46 @@ export class AIPlanPlayer {
       if (Object.keys(patch).length === 0) return;
       host.updateElement(id, patch);
       host.broadcast?.({ type: 'update', id, updates: patch });
+      // 被连接的端点回到原位/还原后，绑定箭头要重新寻路
+      this.rerouteArrows(id);
+    }
+  }
+
+  /** 端点元素变化后，让连在它上面的绑定箭头重新计算路径（并广播） */
+  private rerouteArrows(elementId: string) {
+    const host = this.host;
+    if (!host) return;
+    for (const el of host.getAllElements?.() ?? []) {
+      if (el.type !== 'arrow' || el.isDeleted) continue;
+      const bound =
+        el.startBinding?.elementId === elementId ||
+        el.endBinding?.elementId === elementId;
+      if (!bound) continue;
+      const routed = rerouteBoundArrow(el, host.getAllElements?.() ?? []);
+      if (!routed) continue;
+      const { element } = routed;
+      host.updateElement(el.id, {
+        x: element.x,
+        y: element.y,
+        width: element.width,
+        height: element.height,
+        points: element.points,
+        startBinding: element.startBinding,
+        endBinding: element.endBinding,
+      });
+      host.broadcast?.({
+        type: 'update',
+        id: el.id,
+        updates: {
+          x: element.x,
+          y: element.y,
+          width: element.width,
+          height: element.height,
+          points: element.points,
+          startBinding: element.startBinding,
+          endBinding: element.endBinding,
+        },
+      });
     }
   }
 
@@ -678,6 +721,11 @@ export class AIPlanPlayer {
       return;
     }
 
+    if (step.action === 'connect') {
+      this.startConnect(step, index, ctx);
+      return;
+    }
+
     if (step.action === 'wait') {
       this.pending = { step, ctx };
       this.emit({
@@ -759,6 +807,107 @@ export class AIPlanPlayer {
       return;
     }
     this.animateUpdate(ctx, step.duration ?? 640);
+  }
+
+  /**
+   * connect 步骤：把两个已有元素用「绑定箭头」连起来。
+   *
+   * 模型只给出 from / to（id 或 ref），几何全部由 arrowRouting 计算：
+   * 自动选边、两端垂直吸附、A* 绕开其它元素。箭头以正常元素写入画布，
+   * 因此协作伙伴看到的是同样的对象；之后用户拖动任一元素，箭头会跟着重算。
+   *
+   * 两端元素在连接时就已经在画布上下文里（buildCanvasContext 会列出它们），
+   * 同时兼容流式播放：如果某端还没画出来，这里先安静跳过，等元素出现。
+   */
+  private startConnect(step: AIStep, index: number, ctx: StepContext) {
+    const host = this.requireHost();
+    const from = step.from ? host.getElement(step.from) : undefined;
+    const to = step.to ? host.getElement(step.to) : undefined;
+    if (!from || from.isDeleted || !to || to.isDeleted) {
+      // 端点不存在：作为短暂的解说帧跳过，不让播放中断
+      this.pending = { step, ctx };
+      const narration = this.narrationFor(step);
+      this.emit({
+        status: 'playing',
+        activeIndex: index,
+        progress: 0,
+        narration: `${narration}（要连接的元素已不存在，这一步已跳过）`,
+        actionText: this.actionTextFor(step),
+      });
+      this.stepTimer(320, index, ctx.startedAt);
+      return;
+    }
+
+    const obstacles = host
+      .getAllElements?.()
+      ?.filter((el) => el.type !== 'arrow' && !el.isDeleted && !isHidden(el));
+    const arrow = createBoundArrow(from, to, {
+      ...actionArrowStyle(step),
+      elements: obstacles,
+    });
+    const createdIds = [String(arrow.id)];
+    const createdElements: ExcalidrawElement[] = [{ ...arrow }];
+    const broadcasts: BroadcastOp[] = [{ type: 'add', element: arrow }];
+
+    // 可选标签：箭头旁的文字，放在路径中点的上方
+    const labelText = typeof step.label === 'string' ? step.label.trim() : '';
+    if (labelText) {
+      const label = this.createConnectionLabel(arrow, labelText);
+      createdIds.push(label.id);
+      createdElements.push({ ...label });
+      broadcasts.push({ type: 'add', element: label });
+    }
+
+    host.addElement(arrow);
+    for (const element of createdElements.slice(1)) host.addElement(element);
+    for (const id of createdIds) this.sessionCreated.add(id);
+
+    // 笔迹沿路由折线从起点画到终点（animate: false 时直接出现）
+    const paths = step.animate === false ? [] : getElementDrawPaths(arrow);
+    ctx.tracks = paths.length > 0 ? [{ element: arrow, paths }] : [];
+    ctx.payload = { createdIds, createdElements };
+
+    this.pending = { step, ctx };
+    this.emit({
+      status: 'playing',
+      activeIndex: index,
+      progress: 0,
+      narration: this.narrationFor(step),
+      actionText: this.actionTextFor(step),
+    });
+    for (const op of broadcasts) host.broadcast?.(op);
+    host.setFocus?.(arrow.id);
+
+    if (ctx.tracks.length === 0) {
+      this.stepTimer(step.duration ?? 300, index, ctx.startedAt);
+      return;
+    }
+    markHidden(arrow);
+    this.animateCreate(ctx, index);
+  }
+
+  /** 连接标签：居中于箭头路径中点上方，不压住箭头 */
+  private createConnectionLabel(arrow: ExcalidrawElement, text: string) {
+    const points = arrow.points ?? [
+      [0, 0],
+      [arrow.width, arrow.height],
+    ];
+    const mid = points[Math.floor(points.length / 2)] ?? points[0];
+    const label = createText(0, 0, 0, 0, {
+      id: this.requireHost().createId?.() ?? makeElementId(),
+      text,
+      strokeColor: arrow.strokeColor,
+      fontSize: 16,
+      roughness: 0,
+      strokeWidth: 1,
+    } as Partial<ExcalidrawElement>);
+    const width = Math.max(24, text.length * 10);
+    const height = 20;
+    label.width = width;
+    label.height = height;
+    label.x = arrow.x + mid[0] - width / 2;
+    label.y = arrow.y + mid[1] - height - 8;
+    return label;
   }
 
   private applyUpdate(
@@ -1080,6 +1229,21 @@ const tipAt = (track: DrawTrack, eased: number): Pt => {
     Math.max(0, Math.floor((all.length - 1) * eased)),
   );
   return pathTip(all.slice(0, index + 1));
+};
+
+/**
+ * connect 步骤的箭头样式。模型只需表达语义，样式给一套稳妥的默认值；
+ * `changes` 里显式给出的颜色等仍可覆盖。
+ */
+const actionArrowStyle = (step: AIStep) => {
+  const changes = (step.changes ?? {}) as Partial<ExcalidrawElement>;
+  return {
+    strokeColor: '#1e1e1e',
+    strokeWidth: 2,
+    roughness: 0,
+    seed: Math.floor(Math.random() * 2 ** 31),
+    ...changes,
+  };
 };
 
 export const createPlayer = (options?: PlayerOptions) =>

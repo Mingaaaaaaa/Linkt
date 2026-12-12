@@ -1,4 +1,4 @@
-/* 模型设置弹窗 */
+/* API 提供商设置弹窗 */
 
 .lk-model-settings {
   display: flex;
@@ -18,20 +18,11 @@
   }
 }
 
-.lk-label-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.lk-label-row .lk-label {
-  margin-bottom: 0;
-}
-
-/* 文字按钮：刷新列表 / 重试 */
+/* 文字按钮：添加新提供商 */
 .lk-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 0;
   border: none;
   background: none;
@@ -57,4 +48,215 @@
   gap: 6px;
   margin-top: 6px;
   color: var(--lk-danger);
+}
+
+/* ---------------------------------------------------------------- 提供商列表 */
+
+.lk-provider-empty {
+  padding: 18px 14px;
+  border: 1px dashed var(--lk-border-strong);
+  border-radius: var(--lk-radius);
+  background: var(--lk-surface-muted);
+  color: var(--lk-text-muted);
+  font-size: 13px;
+  text-align: center;
+}
+
+.lk-provider-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 300px;
+  margin: 0;
+  padding: 2px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.lk-provider-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius);
+  background: var(--lk-surface);
+  transition:
+    border-color var(--lk-duration) var(--lk-ease),
+    background-color var(--lk-duration) var(--lk-ease);
+}
+
+.lk-provider-item:hover {
+  border-color: var(--lk-border-strong);
+}
+
+.lk-provider-item.is-editing {
+  border-color: var(--lk-accent);
+  background: var(--lk-accent-soft);
+}
+
+.lk-provider-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.lk-provider-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lk-provider-name {
+  overflow: hidden;
+  color: var(--lk-text);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lk-provider-badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: var(--lk-radius-pill);
+  background: var(--lk-accent-soft-2);
+  color: var(--lk-accent-strong);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.lk-provider-protocol {
+  flex: none;
+  color: var(--lk-text-muted);
+  font-size: 11px;
+}
+
+.lk-provider-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+  color: var(--lk-text-muted);
+  font-family: var(--lk-font-mono);
+  font-size: 11px;
+}
+
+.lk-provider-url {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lk-provider-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 16px;
+  font-size: 11px;
+}
+
+.lk-provider-count {
+  color: var(--lk-success);
+  font-weight: 500;
+}
+
+.lk-provider-count.is-empty {
+  color: var(--lk-text-muted);
+}
+
+.lk-provider-fetching {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--lk-text-secondary);
+}
+
+.lk-provider-test.is-ok {
+  color: var(--lk-success);
+}
+
+.lk-provider-test.is-bad {
+  color: var(--lk-danger);
+}
+
+.lk-provider-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.lk-provider-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lk-provider-delete:hover:not(:disabled) {
+  background: var(--lk-danger-soft);
+  color: var(--lk-danger);
+}
+
+/* ---------------------------------------------------------------- 添加 / 编辑表单 */
+
+.lk-provider-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius);
+  background: var(--lk-surface-muted);
+}
+
+.lk-provider-form-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lk-provider-form-head .lk-label {
+  margin-bottom: 0;
+  color: var(--lk-text);
+}
+
+.lk-provider-form-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.lk-provider-form-foot .lk-hint {
+  flex: 1;
+}
+
+/* 协议切换：选中态与 AI 对话框的分段控件保持一致 */
+.lk-provider-protocol-switch .lk-segmented-item[aria-pressed="true"] {
+  background: var(--lk-surface);
+  color: var(--lk-text);
+  box-shadow: var(--lk-shadow-sm);
+}
+
+.lk-preset.is-active {
+  border-color: var(--lk-accent);
+  background: var(--lk-accent-soft);
+  color: var(--lk-accent);
+}
+
+@media (max-width: 560px) {
+  .lk-provider-item {
+    flex-direction: column;
+  }
+
+  .lk-provider-actions {
+    align-self: flex-end;
+  }
 }

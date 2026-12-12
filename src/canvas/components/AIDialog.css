@@ -341,3 +341,71 @@
   font-size: 13px;
   font-weight: 500;
 }
+
+/* 模型选择行：左侧说明 + 分组下拉 + 提供商标签 + 设置入口 */
+.lk-ai-model-caption {
+  flex: none;
+  color: var(--lk-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.lk-ai-model-picker {
+  flex: 1;
+  min-width: 0;
+}
+
+.lk-ai-model-picker .lk-select2-trigger {
+  height: 32px;
+  background: var(--lk-surface);
+}
+
+.lk-ai-model-picker .lk-select2-value {
+  font-family: var(--lk-font-mono);
+  font-size: 12px;
+}
+
+.lk-ai-model-settings {
+  flex: none;
+}
+
+/* 下拉在模型栏内展开时，需要盖住下方的输入提示 */
+.lk-ai-model-bar .lk-select2-popup {
+  z-index: 2;
+}
+
+.lk-alert-success {
+  background: var(--lk-success-soft);
+}
+
+/* 语音输入：实时转写预览（灰显，确认后才并入输入框） */
+.lk-ai-interim {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin-top: -4px;
+  color: var(--lk-text-muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.lk-ai-interim-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--lk-danger);
+  animation: lk-interim-pulse 1.1s var(--lk-ease) infinite;
+}
+
+@keyframes lk-interim-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
+}

@@ -20,7 +20,7 @@ export const STEP_PLAN_SYSTEM_PROMPT = `你是一位在白板上作画的插画�
   "steps": [
     {
       "id": "step-1",
-      "action": "create" | "update" | "move" | "delete" | "wait",
+      "action": "create" | "update" | "move" | "delete" | "connect" | "wait",
       "narration": "面向用户的解说，一句话，口语化",
       "actionText": "可选：正在做什么，例如 正在画太阳",
       "elements": [
@@ -32,6 +32,9 @@ export const STEP_PLAN_SYSTEM_PROMPT = `你是一位在白板上作画的插画�
       "target": "update/move/delete 步骤要操作的元素 id 或 ref",
       "changes": { ...update 时的新属性... },
       "dx": 0, "dy": 0,
+      "from": "connect 步骤：起点元素 id 或 ref",
+      "to": "connect 步骤：终点元素 id 或 ref",
+      "label": "connect 步骤：可选，连线上的一句话标注",
       "duration": 1200,
       "animate": true
     }
@@ -74,5 +77,7 @@ export const STEP_PLAN_SYSTEM_PROMPT = `你是一位在白板上作画的插画�
    这样部件之间天然对齐，不会出现"轮子飘在旁边"或"嘴插进别的物体里"。
 10. 部件之间有包含关系时，先画大的、后画小的，并确保小部件完全落在大部件轮廓内或紧贴其边缘。
 11. 文字标签放在所描述对象的外接矩形下方 16~24px 处、水平居中于该对象，不要压在图形上。
+11b. 需要把两个元素连起来时用 action:"connect"（from / to 填 id 或 ref，可选 label），
+    不要自己画箭头：连线会垂直吸附到两个元素的边上并自动绕开其它图形，你也不用给坐标。
 12. 颜色使用 hex 格式。总量控制在 6~25 步之间，不要让步骤过于碎片化。
 13. 只输出 JSON。`;

@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   CollaborationSession,
   collaborationService,
@@ -7,12 +7,25 @@ import type {
 import { useCanvasStore } from '../../store';
 import { SparklesIcon } from '../../ui/icons';
 import { Modal } from '../../ui/Modal';
+import { Select } from '../../ui/Select';
+import { toast } from '../../ui/Toast';
 import {
-  createModelFromConnection,
+  getVoiceConfig,
+  MicButton,
+  mergeTranscript,
+  useVoiceInput,
+} from '../../voice';
+import {
+  buildModelGroups,
+  createModelForSelection,
   describeAIError,
-  getConnection,
-  isConnectionComplete,
-  missingConnectionFields,
+  findModelOption,
+  getRememberedModel,
+  listProviders,
+  modelOptionValue,
+  refreshStaleProviders,
+  resolveActiveSelection,
+  saveSelection,
   testConnection,
 } from './ai';
 import { createElementFromAI } from './ai/frame/elementFactory';
@@ -39,11 +52,13 @@ interface AIDialogProps {
 // 动态 AI 服务调用
 const aiService = async (
   prompt: string,
+  providerId: string,
+  modelName: string,
 ): Promise<{ summary: string; elements: AIDrawElement[] }> => {
   try {
-    const model = createModelFromConnection(getConnection());
+    const model = createModelForSelection(providerId, modelName);
     if (!model) {
-      throw new Error('AI 配置不完整，请先填写 API 地址、Key 和模型名');
+      throw new Error('AI 配置不完整，请先在设置里添加 API 提供商');
     }
 
     // 一次性插入模式同样走流式，避免长时间无反馈
@@ -86,6 +101,35 @@ export const AIDialog: React.FC<AIDialogProps> = ({
   onOpenModelSettings,
 }) => {
   const [prompt, setPrompt] = useState('');
+
+  // ---- 语音输入：识别结果只填入输入框，是否发送由用户决定 ----
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const [interimText, setInterimText] = useState('');
+  const voiceConfig = getVoiceConfig();
+  const voice = useVoiceInput({
+    config: voiceConfig,
+    onTranscript: ({ text }) => {
+      setInterimText('');
+      const el = promptRef.current;
+      const { text: next, caret } = mergeTranscript(
+        prompt,
+        text,
+        el?.selectionStart,
+        el?.selectionEnd,
+      );
+      setPrompt(next);
+      // 光标落到识别文本之后，方便继续补充
+      requestAnimationFrame(() => {
+        el?.focus();
+        el?.setSelectionRange(caret, caret);
+      });
+    },
+    onInterim: (text) => setInterimText(text),
+    onError: (error) => {
+      setInterimText('');
+      toast.error(error.message);
+    },
+  });
   // 生成模式：一次性插入 / 逐帧绘制
   const [mode, setMode] = useState<'insert' | 'frame'>(() =>
     localStorage.getItem('linkt_ai_use_frame_mode') === 'false'
@@ -113,13 +157,89 @@ export const AIDialog: React.FC<AIDialogProps> = ({
   const elements = useCanvasStore((state) => state.elements);
 
   // 模型配置是全局设置项，这里只读取状态，配置入口放在标题栏
-  const [connection, setConnectionState] = useState(() => getConnection());
+  const [providers, setProviders] = useState(() => listProviders());
   useEffect(() => {
-    if (open) setConnectionState(getConnection());
+    if (open) setProviders(listProviders());
   }, [open]);
-  const configured = isConnectionComplete(connection);
-  // 缺哪一项，就在提示里写清楚，避免“填了还被说没配置”
-  const missingFields = missingConnectionFields(connection);
+  // 可选模型：按提供商分组；模型列表来自设置里自动拉取的缓存
+  const groups = buildModelGroups(providers, getRememberedModel);
+  const options = groups.flatMap((group) => group.options);
+  const [selection, setSelection] = useState(() => resolveActiveSelection());
+  // 上次选的模型可能已不在列表里（换了 Key / 改了地址），回退到默认选择
+  const hasProviders = providers.length > 0;
+  const activeOption = selection
+    ? findModelOption(
+        modelOptionValue(selection.providerId, selection.model),
+        groups,
+      )
+    : null;
+  const configured = Boolean(activeOption);
+  // 有提供商但模型列表全是空的（从未拉取成功）
+  const awaitingModels = hasProviders && options.length === 0;
+
+  // 每次打开对话框时，按存储刷新当前模型选择（首次挂载即打开时同样生效）
+  const [lastOpen, setLastOpen] = useState<boolean | null>(null);
+  if (open !== lastOpen) {
+    setLastOpen(open);
+    if (open) setSelection(resolveActiveSelection(listProviders()));
+  }
+
+  /**
+   * 下拉打开时才刷新：缓存为空或超过 1 天就在后台拉取，
+   * 失败静默降级到缓存，不打断用户。
+   */
+  const handleOpenModelMenu = () => {
+    void (async () => {
+      const current = listProviders();
+      if (!current.some((p) => p.apiKey && p.baseURL)) return;
+      const refreshed = await refreshStaleProviders(current);
+      setProviders(refreshed);
+      // 刷新后列表里多了模型：把「列表首项」作为当前选择，避免空着
+      setSelection((prev) => {
+        if (prev) return prev;
+        return resolveActiveSelection(refreshed);
+      });
+    })();
+  };
+
+  const handleSelectModel = (value: string) => {
+    // 列表里的模型：直接采用
+    const picked = findModelOption(value, groups);
+    if (picked) {
+      // 选中即记住（按提供商记忆，并记为当前选择）
+      saveSelection({ providerId: picked.providerId, model: picked.model });
+      setSelection({ providerId: picked.providerId, model: picked.model });
+      return;
+    }
+    // 手动输入的自定义模型名：挂到当前选择的提供商下（没有则第一个可用的）
+    const providerId =
+      selection?.providerId ??
+      providers.find((p) => p.apiKey && p.baseURL)?.id ??
+      null;
+    const model = value.trim();
+    if (!providerId || !model) return;
+    saveSelection({ providerId, model });
+    setSelection({ providerId, model });
+  };
+
+  /**
+   * 自定义模型名：搜索不到时把输入内容作为模型名（挂到当前选择的提供商下）。
+   * 选择框会把输入原样回传，交给 handleSelectModel 记忆。
+   */
+  const customModelLabel = (query: string): string | null => {
+    const name = query.trim();
+    if (!name) return null;
+    const provider =
+      providers.find((p) => p.id === selection?.providerId) ??
+      providers.find((p) => p.apiKey && p.baseURL);
+    if (!provider) return null;
+    const providerName = provider.name;
+    return `使用自定义模型「${name}」· ${providerName}`;
+  };
+
+  const selectedDisplay = activeOption
+    ? activeOption.model
+    : (selection?.model ?? '');
 
   const canSubmit = !isLoading && prompt.trim().length > 0;
 
@@ -128,7 +248,7 @@ export const AIDialog: React.FC<AIDialogProps> = ({
 
     // 没有可用的模型配置：不关对话框，直接引导去设置
     // （模型栏已经写明缺哪几项，这里不再额外弹一句重复的提示）
-    if (!configured || !onOpenModelSettings) {
+    if (!configured || !selection || !onOpenModelSettings) {
       onOpenModelSettings?.();
       return;
     }
@@ -139,7 +259,15 @@ export const AIDialog: React.FC<AIDialogProps> = ({
       // 先验证配置能否真正调通，失败时留在对话框里显示原因
       setIsLoading(true);
       setError(null);
-      const check = await testConnection(getConnection());
+      const provider = providers.find((p) => p.id === selection.providerId);
+      const check = provider
+        ? await testConnection({
+            protocol: provider.protocol,
+            baseURL: provider.baseURL,
+            apiKey: provider.apiKey,
+            model: selection.model,
+          })
+        : { ok: false as const, message: '请先在设置里添加 API 提供商' };
       if (!check.ok) {
         setIsLoading(false);
         setError(check.message);
@@ -159,7 +287,11 @@ export const AIDialog: React.FC<AIDialogProps> = ({
     setResponse(null);
 
     try {
-      const result = await aiService(text);
+      const result = await aiService(
+        text,
+        selection.providerId,
+        selection.model,
+      );
       setResponse(result);
     } catch (err) {
       console.error('处理 AI 响应时出错:', err);
@@ -416,6 +548,7 @@ export const AIDialog: React.FC<AIDialogProps> = ({
         </p>
 
         <textarea
+          ref={promptRef}
           className="lk-textarea lk-ai-prompt"
           value={prompt}
           onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
@@ -435,36 +568,66 @@ export const AIDialog: React.FC<AIDialogProps> = ({
             Ctrl / ⌘ + Enter 提交 · 提交后开始
             {mode === 'frame' ? '逐帧绘制' : '生成'}
           </span>
+          <MicButton voice={voice} size="sm" disabled={isLoading} />
         </div>
 
-        {/* 模型状态：正常时只显示一行当前模型，未配置时给出引导 */}
+        {/* 实时转写预览：说话时把中间结果灰显在输入框下方 */}
+        {voice.isRecording || interimText ? (
+          <div className="lk-ai-interim" aria-live="polite">
+            <span className="lk-ai-interim-dot" aria-hidden="true" />
+            {interimText || '正在听…'}
+          </div>
+        ) : null}
+
+        {/* 模型选择：所有已配置提供商的模型按提供商分组，可搜索、可自定义 */}
         <div className={`lk-ai-model-bar ${configured ? '' : 'is-missing'}`}>
-          {configured ? (
+          {hasProviders ? (
             <>
-              <span className="lk-ai-model-name">
-                <span className="lk-ai-model-dot" aria-hidden="true" />
-                {connection.model}
-                <span className="lk-chip">
-                  {connection.protocol === 'anthropic'
-                    ? 'Anthropic'
-                    : 'OpenAI 兼容'}
-                </span>
-              </span>
+              <span className="lk-ai-model-caption">模型</span>
+              <div className="lk-ai-model-picker">
+                <Select
+                  value={
+                    selection
+                      ? modelOptionValue(selection.providerId, selection.model)
+                      : ''
+                  }
+                  displayValue={selectedDisplay || undefined}
+                  groups={groups.map((group) => ({
+                    group: group.group,
+                    options: group.options.map((option) => ({
+                      value: option.value,
+                      label: option.model,
+                    })),
+                  }))}
+                  onChange={handleSelectModel}
+                  onOpen={handleOpenModelMenu}
+                  searchable
+                  customOption={customModelLabel}
+                  placeholder={
+                    awaitingModels ? '正在获取模型列表…' : '选择模型'
+                  }
+                  emptyText={
+                    awaitingModels
+                      ? '还没有拿到模型列表：可在上方输入框直接填写模型名'
+                      : '没有匹配的模型'
+                  }
+                  aria-label="选择模型"
+                />
+              </div>
+              {activeOption ? (
+                <span className="lk-chip">{activeOption.providerName}</span>
+              ) : null}
               <button
                 type="button"
-                className="lk-btn lk-btn-ghost lk-btn-sm"
+                className="lk-btn lk-btn-ghost lk-btn-sm lk-ai-model-settings"
                 onClick={onOpenModelSettings}
               >
-                设置
+                管理 API
               </button>
             </>
           ) : (
             <>
-              <span className="lk-ai-model-missing">
-                {missingFields.length > 0
-                  ? `缺少：${missingFields.join('、')}`
-                  : '尚未配置模型'}
-              </span>
+              <span className="lk-ai-model-missing">尚未配置 API 提供商</span>
               <button
                 type="button"
                 className="lk-btn lk-btn-primary lk-btn-sm"

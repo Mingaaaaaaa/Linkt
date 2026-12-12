@@ -112,7 +112,19 @@ export const invariants: Invariant[] = (
         (typeof el.dataURL === 'string' && typeof el.fileType === 'string'),
     ],
     [
-      'I15.version',
+      'I15.binding',
+      'arrow bindings, when present, name an element and carry a finite focus',
+      (el: ExcalidrawElement) =>
+        [el.startBinding, el.endBinding].every(
+          (b) =>
+            b == null ||
+            (typeof b.elementId === 'string' &&
+              b.elementId.length > 0 &&
+              isNum(b.focus)),
+        ),
+    ],
+    [
+      'I16.version',
       'version, when present, is a positive integer',
       (el: ExcalidrawElement) =>
         el.version === undefined || isPositiveInt(el.version),

@@ -5,6 +5,15 @@ import type {
 
 export type Pt = [number, number];
 
+/** 菱形（四边形）的笔顺序列，从顶点开始顺时针 */
+const diamondPath = (width: number, height: number): Pt[] => [
+  [width / 2, 0],
+  [width, height / 2],
+  [width / 2, height],
+  [0, height / 2],
+  [width / 2, 0],
+];
+
 /** 按闭合顺序采样形状轮廓（相对元素左上角） */
 const sampleEllipse = (
   width: number,
@@ -32,6 +41,8 @@ export const getElementDrawPaths = (element: ExcalidrawElement): Pt[][] => {
   const { width, height } = element;
 
   switch (element.type) {
+    case 'diamond':
+      return [diamondPath(width, height)];
     case 'rectangle': {
       const rect: Pt[] = [
         [0, 0],
@@ -46,6 +57,13 @@ export const getElementDrawPaths = (element: ExcalidrawElement): Pt[][] => {
       return [sampleEllipse(width, height)];
     case 'line':
     case 'arrow':
+      // 绑定箭头带路由折线（相对外接盒），笔迹沿真实路径走一遍
+      if (
+        element.type === 'arrow' &&
+        element.points &&
+        element.points.length >= 2
+      )
+        return [element.points.map(([x, y]) => [x, y] as Pt)];
       return [
         [
           [0, 0],

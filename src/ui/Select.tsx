@@ -1,5 +1,12 @@
 import type React from 'react';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { ChevronDownIcon } from './icons';
 import './Select.css';
 
@@ -12,14 +19,42 @@ export interface SelectOption {
   disabled?: boolean;
 }
 
+export interface SelectGroup {
+  /** 分组标题（不可选中，仅作视觉分隔） */
+  group: string;
+  options: SelectOption[];
+}
+
+/** 展开后的选项：分组标题或真正可选的选项 */
+type Row =
+  | { kind: 'header'; key: string; label: string }
+  | {
+      kind: 'option';
+      key: string;
+      option: SelectOption /** 所属分组 */;
+      group?: string;
+    }
+  | { kind: 'custom'; key: string; option: SelectOption };
+
 interface SelectProps {
   value: string;
-  options: SelectOption[];
+  options?: SelectOption[];
+  /** 分组选项：与 options 互斥使用 */
+  groups?: SelectGroup[];
   onChange: (value: string) => void;
+  /** 值不在选项里时显示的文字 */
+  displayValue?: string;
   placeholder?: string;
   disabled?: boolean;
   /** 搜索框，选项较多时建议开启 */
   searchable?: boolean;
+  /** 下拉打开时回调（用于按需刷新数据） */
+  onOpen?: () => void;
+  /**
+   * 自定义值兜底：搜索没有匹配项时，允许把输入内容作为新值提交。
+   * 返回文案代表开启，返回 null 表示不提供。
+   */
+  customOption?: (query: string) => string | null;
   /** 找不到匹配项时的文案 */
   emptyText?: string;
   id?: string;
@@ -31,16 +66,20 @@ interface SelectProps {
 const AUTO_SEARCH_THRESHOLD = 10;
 
 /**
- * 自定义下拉选择框：支持键盘操作、搜索、自动上下翻转。
+ * 自定义下拉选择框：支持键盘操作、搜索、分组、自定义值、自动上下翻转。
  * 替代浏览器原生 <select>，视觉与设计系统一致。
  */
 export const Select: React.FC<SelectProps> = ({
   value,
   options,
+  groups,
   onChange,
+  displayValue,
   placeholder = '请选择',
   disabled = false,
   searchable,
+  onOpen,
+  customOption,
   emptyText = '没有匹配项',
   id,
   className,
@@ -57,16 +96,64 @@ export const Select: React.FC<SelectProps> = ({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listboxId = useId();
 
-  const withSearch = searchable ?? options.length > AUTO_SEARCH_THRESHOLD;
-  const selected = options.find((option) => option.value === value);
+  // 拍平为行列表；有分组时每组的标题始终显示（不参与筛选与键盘导航）
+  const allOptions = useMemo(
+    () => (groups ? groups.flatMap((g) => g.options) : (options ?? [])),
+    [groups, options],
+  );
+  const withSearch = searchable ?? allOptions.length > AUTO_SEARCH_THRESHOLD;
+  const selected = allOptions.find((option) => option.value === value);
 
-  const filtered = query
-    ? options.filter((option) =>
-        `${option.label} ${option.value}`
-          .toLowerCase()
-          .includes(query.toLowerCase()),
-      )
-    : options;
+  const rows = useMemo<Row[]>(() => {
+    const lower = query.trim().toLowerCase();
+    const matches = (option: SelectOption) =>
+      !lower || `${option.label} ${option.value}`.toLowerCase().includes(lower);
+
+    const result: Row[] = [];
+    if (groups) {
+      for (const group of groups) {
+        const hits = group.options.filter(matches);
+        if (hits.length === 0) continue;
+        result.push({
+          kind: 'header',
+          key: `h:${group.group}`,
+          label: group.group,
+        });
+        for (const option of hits) {
+          result.push({
+            kind: 'option',
+            key: `o:${option.value}`,
+            option,
+            group: group.group,
+          });
+        }
+      }
+    } else {
+      for (const option of allOptions.filter(matches)) {
+        result.push({ kind: 'option', key: `o:${option.value}`, option });
+      }
+    }
+
+    // 没有匹配项且允许自定义：把输入本身作为可提交的新值
+    if (result.length === 0 && customOption) {
+      const label = customOption(query.trim());
+      if (label) {
+        result.push({
+          kind: 'custom',
+          key: 'custom',
+          option: { value: query.trim(), label },
+        });
+      }
+    }
+    return result;
+  }, [groups, allOptions, query, customOption]);
+
+  // 只有可选行能被键盘选中
+  const optionIndexes = rows
+    .map((row, index) =>
+      row.kind === 'option' || row.kind === 'custom' ? index : -1,
+    )
+    .filter((index) => index >= 0);
 
   // 关闭时清理临时状态
   useEffect(() => {
@@ -87,6 +174,7 @@ export const Select: React.FC<SelectProps> = ({
   }, [open]);
 
   // 打开时决定展开方向，并聚焦搜索框 / 选中项
+  // biome-ignore lint/correctness/useExhaustiveDependencies: 只在打开时定位一次，之后由搜索逻辑更新高亮
   useLayoutEffect(() => {
     if (!open) return;
     const rect = triggerRef.current?.getBoundingClientRect();
@@ -94,24 +182,58 @@ export const Select: React.FC<SelectProps> = ({
       const spaceBelow = window.innerHeight - rect.bottom;
       setDropUp(spaceBelow < 280 && rect.top > spaceBelow);
     }
-    const index = filtered.findIndex((option) => option.value === value);
-    setActiveIndex(Math.max(index, 0));
+    const index = rows.findIndex(
+      (row) => row.kind === 'option' && row.option.value === value,
+    );
+    setActiveIndex(index >= 0 ? index : (optionIndexes[0] ?? -1));
     if (withSearch) searchRef.current?.focus();
-  }, [open, withSearch, value, filtered]);
+  }, [open]);
 
   // 让高亮项保持在可视区
   useEffect(() => {
     if (!open || activeIndex < 0) return;
     const list = listRef.current;
-    const item = list?.children[activeIndex] as HTMLElement | undefined;
+    const row = rows[activeIndex];
+    if (!row) return;
+    const item = list?.querySelector<HTMLElement>(
+      `[data-row-key="${CSS.escape(row.key)}"]`,
+    );
     item?.scrollIntoView({ block: 'nearest' });
-  }, [open, activeIndex]);
+  }, [open, activeIndex, rows]);
 
   const commit = (option: SelectOption) => {
     if (option.disabled) return;
     onChange(option.value);
     setOpen(false);
     triggerRef.current?.focus();
+  };
+
+  /** 在可选行之间移动（跳过分组标题） */
+  const move = (from: number, step: 1 | -1) => {
+    const position = optionIndexes.indexOf(from);
+    const nextPosition =
+      position < 0
+        ? 0
+        : Math.min(optionIndexes.length - 1, Math.max(0, position + step));
+    const next = optionIndexes[nextPosition];
+    if (next !== undefined) setActiveIndex(next);
+  };
+
+  const handleQueryChange = (next: string) => {
+    setQuery(next);
+    // 筛选后重新高亮第一个可选行
+    const lower = next.trim().toLowerCase();
+    const visible = rows;
+    const first = visible.findIndex(
+      (row) =>
+        (row.kind === 'option' || row.kind === 'custom') &&
+        (row.kind === 'custom' ||
+          !lower ||
+          `${row.option.label} ${row.option.value}`
+            .toLowerCase()
+            .includes(lower)),
+    );
+    setActiveIndex(first);
   };
 
   const handleKeyDown = (event: React.KeyboardEvent) => {
@@ -124,7 +246,7 @@ export const Select: React.FC<SelectProps> = ({
         event.key === 'ArrowDown'
       ) {
         event.preventDefault();
-        setOpen(true);
+        openPopup();
       }
       return;
     }
@@ -132,24 +254,26 @@ export const Select: React.FC<SelectProps> = ({
     switch (event.key) {
       case 'ArrowDown':
         event.preventDefault();
-        setActiveIndex((i) => Math.min(filtered.length - 1, i + 1));
+        move(activeIndex, 1);
         break;
       case 'ArrowUp':
         event.preventDefault();
-        setActiveIndex((i) => Math.max(0, i - 1));
+        move(activeIndex, -1);
         break;
       case 'Home':
         event.preventDefault();
-        setActiveIndex(0);
+        if (optionIndexes[0] !== undefined) setActiveIndex(optionIndexes[0]);
         break;
       case 'End':
         event.preventDefault();
-        setActiveIndex(filtered.length - 1);
+        setActiveIndex(optionIndexes[optionIndexes.length - 1] ?? -1);
         break;
       case 'Enter': {
         event.preventDefault();
-        const option = filtered[activeIndex];
-        if (option) commit(option);
+        const row = rows[activeIndex];
+        if (row && (row.kind === 'option' || row.kind === 'custom')) {
+          commit(row.option);
+        }
         break;
       }
       case 'Escape':
@@ -163,13 +287,75 @@ export const Select: React.FC<SelectProps> = ({
       default:
         // 未开启搜索时，输入字母快速跳转
         if (!withSearch && event.key.length === 1) {
-          const index = options.findIndex((option) =>
-            option.label.toLowerCase().startsWith(event.key.toLowerCase()),
+          const index = rows.findIndex(
+            (row) =>
+              row.kind === 'option' &&
+              row.option.label
+                .toLowerCase()
+                .startsWith(event.key.toLowerCase()),
           );
           if (index >= 0) setActiveIndex(index);
         }
     }
   };
+
+  const openPopup = () => {
+    if (open) return;
+    setOpen(true);
+    // 打开时才拉数据，避免无谓请求
+    onOpen?.();
+  };
+
+  const renderRow = (row: Row, index: number) => {
+    if (row.kind === 'header') {
+      return (
+        <div
+          key={row.key}
+          className="lk-select2-group"
+          role="presentation"
+          data-row-key={row.key}
+        >
+          {row.label}
+        </div>
+      );
+    }
+    const { option } = row;
+    return (
+      <div
+        key={row.key}
+        data-row-key={row.key}
+        id={`${listboxId}-${row.key}`}
+        role="option"
+        tabIndex={-1}
+        aria-selected={option.value === value}
+        aria-disabled={option.disabled}
+        className={[
+          'lk-select2-option',
+          row.kind === 'custom' ? 'is-custom' : '',
+          index === activeIndex ? 'is-active' : '',
+          option.value === value ? 'is-selected' : '',
+          option.disabled ? 'is-disabled' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
+        onMouseEnter={() => setActiveIndex(index)}
+        onClick={() => commit(option)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            commit(option);
+          }
+        }}
+      >
+        <span className="lk-select2-option-label">{option.label}</span>
+        {option.hint ? (
+          <span className="lk-select2-option-hint">{option.hint}</span>
+        ) : null}
+      </div>
+    );
+  };
+
+  const activeRow = rows[activeIndex];
 
   return (
     <div
@@ -181,7 +367,7 @@ export const Select: React.FC<SelectProps> = ({
         type="button"
         id={id}
         className="lk-select2-trigger"
-        onClick={() => !disabled && setOpen((v) => !v)}
+        onClick={() => (open ? setOpen(false) : openPopup())}
         onKeyDown={handleKeyDown}
         disabled={disabled}
         aria-haspopup="listbox"
@@ -190,9 +376,9 @@ export const Select: React.FC<SelectProps> = ({
         aria-label={ariaLabel}
       >
         <span
-          className={`lk-select2-value ${selected ? '' : 'is-placeholder'}`}
+          className={`lk-select2-value ${selected || displayValue ? '' : 'is-placeholder'}`}
         >
-          {selected ? selected.label : placeholder}
+          {selected ? selected.label : (displayValue ?? placeholder)}
         </span>
         {selected?.hint ? (
           <span className="lk-select2-hint">{selected.hint}</span>
@@ -208,10 +394,7 @@ export const Select: React.FC<SelectProps> = ({
                 ref={searchRef}
                 className="lk-select2-search-input"
                 value={query}
-                onChange={(e) => {
-                  setQuery(e.target.value);
-                  setActiveIndex(0);
-                }}
+                onChange={(e) => handleQueryChange(e.target.value)}
                 placeholder="搜索…"
                 aria-label="搜索选项"
                 autoComplete="off"
@@ -226,50 +409,17 @@ export const Select: React.FC<SelectProps> = ({
             role="listbox"
             tabIndex={-1}
             aria-activedescendant={
-              filtered[activeIndex]
-                ? `${listboxId}-${filtered[activeIndex].value}`
+              activeRow && activeRow.kind !== 'header'
+                ? `${listboxId}-${activeRow.key}`
                 : undefined
             }
             className="lk-select2-list"
+            onKeyDown={handleKeyDown}
           >
-            {filtered.length === 0 ? (
+            {rows.length === 0 ? (
               <div className="lk-select2-empty">{emptyText}</div>
             ) : (
-              filtered.map((option, index) => (
-                <div
-                  key={option.value}
-                  id={`${listboxId}-${option.value}`}
-                  role="option"
-                  tabIndex={-1}
-                  aria-selected={option.value === value}
-                  aria-disabled={option.disabled}
-                  className={[
-                    'lk-select2-option',
-                    index === activeIndex ? 'is-active' : '',
-                    option.value === value ? 'is-selected' : '',
-                    option.disabled ? 'is-disabled' : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' ')}
-                  onMouseEnter={() => setActiveIndex(index)}
-                  onClick={() => commit(option)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      commit(option);
-                    }
-                  }}
-                >
-                  <span className="lk-select2-option-label">
-                    {option.label}
-                  </span>
-                  {option.hint ? (
-                    <span className="lk-select2-option-hint">
-                      {option.hint}
-                    </span>
-                  ) : null}
-                </div>
-              ))
+              rows.map(renderRow)
             )}
           </div>
         </div>

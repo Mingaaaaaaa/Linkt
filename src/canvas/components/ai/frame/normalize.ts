@@ -12,6 +12,7 @@ const VALID_ACTIONS: AIStepAction[] = [
   'update',
   'move',
   'delete',
+  'connect',
   'wait',
 ];
 const VALID_ELEMENT_TYPES: ExcalidrawElement['type'][] = [
@@ -73,6 +74,7 @@ const ACTION_LABELS: Record<AIStepAction, string> = {
   update: '正在调整',
   move: '正在移动',
   delete: '正在擦除',
+  connect: '正在连接',
   wait: '思考中',
 };
 
@@ -161,6 +163,12 @@ export const normalizePlan = (raw: unknown): AIDrawPlan => {
       return;
     }
 
+    const resolveRef = (value: unknown): string | undefined => {
+      if (typeof value !== 'string' || !value.trim()) return undefined;
+      const ref = value.trim();
+      return refMap.get(ref) ?? ref;
+    };
+
     let target: string | undefined =
       typeof step.target === 'string'
         ? step.target
@@ -171,6 +179,21 @@ export const normalizePlan = (raw: unknown): AIDrawPlan => {
             : undefined;
 
     if (target && refMap.has(target)) target = refMap.get(target);
+
+    // connect 步骤：只关心「从谁连到谁」，几何交给 arrowRouting
+    const from = resolveRef(step.from ?? step.source ?? step.start);
+    // 注意：connect 的终点不能用 `target` 兜底——normalize 会把 target 解析成
+    // update/move/delete 的别名，且很多模型会把 `target` 误写成起点 id
+    const to = resolveRef(step.to ?? step.end ?? step.destination);
+    const label =
+      typeof step.label === 'string' && step.label.trim()
+        ? step.label.trim()
+        : undefined;
+
+    if (action === 'connect' && (!from || !to)) {
+      // 连线的两端缺一不可：跳过而不是画一条没有意义的箭头
+      return;
+    }
 
     if (
       (action === 'update' || action === 'move' || action === 'delete') &&
@@ -196,7 +219,11 @@ export const normalizePlan = (raw: unknown): AIDrawPlan => {
     const narration =
       typeof step.narration === 'string' && step.narration.trim()
         ? step.narration.trim()
-        : defaultNarration(action, templates);
+        : action === 'connect'
+          ? label
+            ? `把两个元素连起来，并标注「${label}」`
+            : '把两个元素连起来'
+          : defaultNarration(action, templates);
 
     const actionText =
       typeof step.actionText === 'string' && step.actionText.trim()
@@ -228,6 +255,9 @@ export const normalizePlan = (raw: unknown): AIDrawPlan => {
       changes: rawChanges ? pickElementProps(rawChanges) : undefined,
       dx,
       dy,
+      from: action === 'connect' ? from : undefined,
+      to: action === 'connect' ? to : undefined,
+      label: action === 'connect' ? label : undefined,
       duration: duration && duration > 0 ? duration : undefined,
       wait: wait && wait > 0 ? wait : undefined,
       raw: rawStep,

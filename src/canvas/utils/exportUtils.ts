@@ -263,6 +263,15 @@ const renderSVGElements = (
       }
       case 'line':
       case 'arrow': {
+        // 绑定箭头：折线几何（points 相对元素外接盒），逐段导出
+        if (
+          element.type === 'arrow' &&
+          element.points &&
+          element.points.length >= 3
+        ) {
+          renderSVGPolyline(svg, svgNS, element, adjustedElement, scale);
+          break;
+        }
         const options = {
           stroke: element.strokeColor,
           strokeWidth: element.strokeWidth,
@@ -372,6 +381,47 @@ const renderSVGElements = (
       }
     }
   });
+};
+
+/**
+ * 绑定箭头（A* 路由得到的折线）导出为 SVG 折线 + 终点箭头。
+ * points 是相对元素 x/y 的坐标，按导出缩放与平移换算。
+ */
+const renderSVGPolyline = (
+  svg: SVGSVGElement,
+  svgNS: string,
+  element: ExcalidrawElement,
+  adjustedElement: { x: number; y: number; width: number; height: number },
+  scale: number,
+) => {
+  const points = (element.points ?? []).map(
+    ([x, y]) =>
+      [adjustedElement.x + x * scale, adjustedElement.y + y * scale] as const,
+  );
+  if (points.length < 2) return;
+  const polyline = document.createElementNS(svgNS, 'polyline');
+  polyline.setAttribute(
+    'points',
+    points.map(([x, y]) => `${x},${y}`).join(' '),
+  );
+  polyline.setAttribute('fill', 'none');
+  polyline.setAttribute('stroke', element.strokeColor);
+  polyline.setAttribute('stroke-width', `${element.strokeWidth * scale}`);
+  polyline.setAttribute('stroke-linejoin', 'round');
+  polyline.setAttribute('stroke-linecap', 'round');
+  svg.appendChild(polyline);
+
+  const end = points[points.length - 1];
+  const prev = points[points.length - 2];
+  const angle = Math.atan2(end[1] - prev[1], end[0] - prev[0]);
+  const arrowSize = 10 * scale;
+  const arrowPath = document.createElementNS(svgNS, 'path');
+  arrowPath.setAttribute('fill', element.strokeColor);
+  arrowPath.setAttribute(
+    'd',
+    `M ${end[0]},${end[1]} L ${end[0] - arrowSize * Math.cos(angle - Math.PI / 6)},${end[1] - arrowSize * Math.sin(angle - Math.PI / 6)} L ${end[0] - arrowSize * Math.cos(angle + Math.PI / 6)},${end[1] - arrowSize * Math.sin(angle + Math.PI / 6)} Z`,
+  );
+  svg.appendChild(arrowPath);
 };
 
 // 导出为 PNG

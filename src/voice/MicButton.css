@@ -1,0 +1,200 @@
+/* ==========================================================================
+   麦克风按钮（语音输入）
+   全部颜色 / 阴影取自 design-system.css 的 --lk-* 变量，
+   因此浅色主题（默认 :root）与深色主题（:root[data-theme="dark"]）都自动适配。
+   ========================================================================== */
+
+.lk-mic {
+  --lk-mic-size: 36px;
+  --lk-mic-idle: var(--lk-text-secondary);
+  --lk-mic-progress: 0%;
+
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--lk-mic-size);
+  height: var(--lk-mic-size);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--lk-radius-pill);
+  background: transparent;
+  color: var(--lk-mic-idle);
+  cursor: pointer;
+  /* 按住模式：禁止长按选中 / 移动端长按菜单，防止录音被打断 */
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  transition:
+    background-color var(--lk-duration) var(--lk-ease),
+    color var(--lk-duration) var(--lk-ease),
+    border-color var(--lk-duration) var(--lk-ease),
+    box-shadow var(--lk-duration) var(--lk-ease),
+    transform 80ms var(--lk-ease);
+}
+
+.lk-mic-sm {
+  --lk-mic-size: 28px;
+}
+
+.lk-mic:focus-visible {
+  outline: 2px solid var(--lk-accent);
+  outline-offset: 2px;
+}
+
+.lk-mic:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.lk-mic:hover:not(:disabled) {
+  background: var(--lk-surface-muted);
+  color: var(--lk-text);
+}
+
+.lk-mic:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+/* 图标 */
+.lk-mic-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 60%;
+  height: 60%;
+}
+
+.lk-mic-icon svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* ---------------------------------------------------------------- 录音中 ---------- */
+
+.lk-mic.is-recording {
+  background: var(--lk-danger-soft);
+  border-color: var(--lk-danger);
+  color: var(--lk-danger);
+  /* 用 conic-gradient 显示录音进度：从顶部顺时针走到时长上限 */
+  background-image: conic-gradient(
+    color-mix(in srgb, var(--lk-danger) 18%, transparent) var(--lk-mic-progress),
+    transparent 0
+  );
+}
+
+/* 脉冲：两层向外扩散的圆环，不依赖组件额外的 DOM */
+.lk-mic.is-recording::before,
+.lk-mic.is-recording::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  border: 1.5px solid var(--lk-danger);
+  opacity: 0;
+  pointer-events: none;
+  animation: lk-mic-pulse 1.4s var(--lk-ease) infinite;
+}
+
+.lk-mic.is-recording::after {
+  animation-delay: 0.7s;
+}
+
+/* 按住模式下按下的瞬间做一个轻微的缩小回弹，给「正在录」的触感 */
+.lk-mic.is-recording[data-mode="hold"] {
+  transform: scale(0.96);
+}
+
+/* ---------------------------------------------------------------- 请求中 / 识别中 ---------- */
+
+.lk-mic.is-requesting,
+.lk-mic.is-processing {
+  color: var(--lk-accent);
+  background: var(--lk-accent-soft);
+}
+
+/* 请求权限时呼吸，提示「在等浏览器弹窗」 */
+.lk-mic.is-requesting {
+  animation: lk-mic-breathe 1.6s var(--lk-ease) infinite;
+}
+
+.lk-mic.is-processing .lk-mic-icon {
+  animation: lk-mic-spin 0.9s linear infinite;
+}
+
+/*
+ * 特殊状态下的整体配色统一使用主题变量：
+ * 深色主题里 --lk-danger / --lk-accent 本身就是亮色，
+ * 这里不写死任何 #rrggbb，保证两种主题一致。
+ */
+
+/* ---------------------------------------------------------------- 不可用 ---------- */
+
+.lk-mic.is-unavailable {
+  opacity: 0.55;
+}
+
+.lk-mic.is-unavailable:hover:not(:disabled) {
+  /* 不可用时仍然可以点（点了会弹出具体的不可用原因），但悬停不再高亮 */
+  background: transparent;
+  color: var(--lk-mic-idle);
+}
+
+/* ---------------------------------------------------------------- 动画 ---------- */
+
+@keyframes lk-mic-pulse {
+  0% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  70% {
+    opacity: 0;
+    transform: scale(1.45);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.45);
+  }
+}
+
+@keyframes lk-mic-breathe {
+  0%,
+  100% {
+    opacity: 0.65;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes lk-mic-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 减少动态效果：脉冲改成常亮的描边，不再扩散 */
+@media (prefers-reduced-motion: reduce) {
+  .lk-mic.is-recording::before {
+    opacity: 0.6;
+    animation: none;
+    transform: none;
+  }
+
+  .lk-mic.is-recording::after {
+    display: none;
+  }
+
+  .lk-mic.is-requesting,
+  .lk-mic.is-processing .lk-mic-icon {
+    animation: none;
+  }
+}
+
+/* 不支持 color-mix 的旧浏览器：去掉进度填充（脉冲与边框仍然可见） */
+@supports not (background: color-mix(in srgb, red 10%, transparent)) {
+  .lk-mic.is-recording {
+    background-image: none;
+  }
+}

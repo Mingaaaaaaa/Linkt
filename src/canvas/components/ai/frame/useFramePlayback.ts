@@ -129,6 +129,8 @@ export const useFramePlayback = ({
       updateElement: (id, updates) => store().updateElementQuiet(id, updates),
       deleteElement: (id) => store().deleteElementQuiet(id),
       getElement: (id) => store().scene.getElementById(id),
+      // connect 步骤需要全量元素来避障
+      getAllElements: () => store().scene.getElements(),
       broadcast: (op: BroadcastOp) => {
         const service = collaborationRef.current;
         if (!service?.isConnected()) return;

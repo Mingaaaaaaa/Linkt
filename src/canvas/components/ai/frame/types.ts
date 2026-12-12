@@ -6,9 +6,16 @@ import type { ExcalidrawElement } from '../../../types';
  * - update: 修改已有元素的属性（颜色、文字、尺寸等）
  * - move: 将已有元素移动/平移
  * - delete: 删除已有元素
+ * - connect: 用绑定箭头连接两个元素（几何由 arrowRouting 计算，模型不写坐标）
  * - wait: 纯解说步骤，只停顿展示文案
  */
-export type AIStepAction = 'create' | 'update' | 'move' | 'delete' | 'wait';
+export type AIStepAction =
+  | 'create'
+  | 'update'
+  | 'move'
+  | 'delete'
+  | 'connect'
+  | 'wait';
 
 /** 新增元素时可指定 id，供后续步骤引用 */
 export interface AIStepElementTemplate {
@@ -48,6 +55,12 @@ export interface AIStep {
   /** move 步骤：位移 */
   dx?: number;
   dy?: number;
+  /** connect 步骤：起点元素（id 或 ref） */
+  from?: string;
+  /** connect 步骤：终点元素（id 或 ref） */
+  to?: string;
+  /** connect 步骤：箭头旁的简短文字（可选） */
+  label?: string;
   /** 该步骤在 1x 速度下的时长（毫秒） */
   duration?: number;
   /** wait 步骤停留时长（毫秒） */
@@ -89,6 +102,11 @@ export interface PlaybackHost {
   updateElement: (id: string, updates: Partial<ExcalidrawElement>) => void;
   deleteElement: (id: string) => void;
   getElement: (id: string) => ExcalidrawElement | undefined;
+  /**
+   * 画布上的全部元素（可选）。connect 步骤用它避障、并在端点移动后重算箭头路径；
+   * 缺省时只有被连接的两个元素参与路由。
+   */
+  getAllElements?: () => readonly ExcalidrawElement[];
   /** 批量操作开始（例如记录一次撤销点） */
   beginBatch?: () => void;
   /** 批量操作结束 */
