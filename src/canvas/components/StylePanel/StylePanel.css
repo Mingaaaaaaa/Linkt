@@ -2,7 +2,8 @@
 
 .style-panel {
   position: absolute;
-  z-index: 10;
+  /* 高于画布、低于工具栏与画板菜单，保证浮层顺序正确 */
+  z-index: var(--lk-z-panel);
   width: 248px;
   max-height: min(72vh, 680px);
   padding: 4px;

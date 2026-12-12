@@ -165,6 +165,9 @@ export const Canvas: React.FC<CanvasProps> = ({
   // 全局模型设置
   const [showModelSettings, setShowModelSettings] = useState(false);
 
+  // 画板菜单展开时，左侧样式面板临时让位，避免两个浮层叠在一起
+  const [boardMenuOpen, setBoardMenuOpen] = useState(false);
+
   // ---- 多画板 ----
   const saveActiveBoard = useBoardStore((state) => state.saveActiveBoard);
   const loadBoard = useBoardStore((state) => state.loadBoard);
@@ -1365,6 +1368,7 @@ export const Canvas: React.FC<CanvasProps> = ({
           <BoardSwitcher
             onBeforeSwitch={persistCurrentBoard}
             onSwitch={switchToBoard}
+            onOpenChange={setBoardMenuOpen}
           />
         }
       />
@@ -1417,7 +1421,7 @@ export const Canvas: React.FC<CanvasProps> = ({
       )}
 
       {/* 样式编辑面板 */}
-      {showStylePanel && selectedElements.length > 0 && (
+      {showStylePanel && selectedElements.length > 0 && !boardMenuOpen && (
         <StylePanel
           selectedElements={selectedElements}
           onClose={handleCloseStylePanel}

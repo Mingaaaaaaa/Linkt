@@ -1,7 +1,15 @@
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { useBoardStore } from '../../store/boards';
-import { ChevronDownIcon } from '../../ui/icons';
+import {
+  BoardIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  CopyIcon,
+  PencilIcon,
+  PlusIcon,
+  TrashIcon,
+} from '../../ui/icons';
 import { toast } from '../../ui/Toast';
 import './BoardSwitcher.css';
 
@@ -9,12 +17,15 @@ interface BoardSwitcherProps {
   /** 切换画板前的回调，用于先保存当前内容 */
   onBeforeSwitch?: () => void;
   onSwitch: (id: string) => void;
+  /** 菜单展开状态变化（画布层据此让位，避免浮层重叠） */
+  onOpenChange?: (open: boolean) => void;
 }
 
 /** 顶部画板切换器：显示当前画板名，点击展开列表 */
 export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
   onBeforeSwitch,
   onSwitch,
+  onOpenChange,
 }) => {
   const boards = useBoardStore((state) => state.boards);
   const activeBoardId = useBoardStore((state) => state.activeBoardId);
@@ -24,6 +35,11 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
   const duplicateBoard = useBoardStore((state) => state.duplicateBoard);
 
   const [open, setOpen] = useState(false);
+
+  // 把展开状态同步给画布层（用于让位样式面板）
+  useEffect(() => {
+    onOpenChange?.(open);
+  }, [open, onOpenChange]);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
@@ -91,26 +107,14 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
         aria-expanded={open}
         title="切换画板"
       >
-        <svg
-          width="15"
-          height="15"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <rect x="3" y="3" width="18" height="18" rx="2" />
-          <path d="M3 9h18" />
-        </svg>
+        <BoardIcon size={16} />
         <span className="lk-board-name">{active?.name ?? '画板'}</span>
         <ChevronDownIcon size={14} />
       </button>
 
       {open ? (
         <div className="lk-board-menu" role="listbox">
+          <div className="lk-board-menu-title">画板</div>
           {boards.map((board) => (
             <div
               key={board.id}
@@ -136,6 +140,11 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
                   onClick={() => handleSwitch(board.id)}
                   onDoubleClick={() => startRename(board.id, board.name)}
                 >
+                  <span className="lk-board-check">
+                    {board.id === activeBoardId ? (
+                      <CheckIcon size={14} />
+                    ) : null}
+                  </span>
                   <span className="lk-board-item-name">{board.name}</span>
                 </button>
               )}
@@ -144,14 +153,16 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
                   type="button"
                   className="lk-board-icon-btn"
                   title="重命名"
+                  aria-label="重命名画板"
                   onClick={() => startRename(board.id, board.name)}
                 >
-                  ✎
+                  <PencilIcon size={14} />
                 </button>
                 <button
                   type="button"
                   className="lk-board-icon-btn"
                   title="复制画板"
+                  aria-label="复制画板"
                   onClick={() => {
                     onBeforeSwitch?.();
                     duplicateBoard(board.id);
@@ -159,21 +170,23 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
                     setOpen(false);
                   }}
                 >
-                  ⧉
+                  <CopyIcon size={14} />
                 </button>
                 <button
                   type="button"
                   className="lk-board-icon-btn lk-board-icon-danger"
                   title="删除画板"
+                  aria-label="删除画板"
                   onClick={() => handleDelete(board.id)}
                 >
-                  ✕
+                  <TrashIcon size={14} />
                 </button>
               </div>
             </div>
           ))}
           <button type="button" className="lk-board-new" onClick={handleCreate}>
-            + 新建画板
+            <PlusIcon size={14} />
+            新建画板
           </button>
         </div>
       ) : null}

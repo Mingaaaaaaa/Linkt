@@ -13,7 +13,7 @@
   border-radius: var(--lk-radius-xl);
   box-shadow: var(--lk-shadow-lg);
   color: var(--lk-text);
-  z-index: 1200;
+  z-index: var(--lk-z-ai-panel);
   font-family: var(--lk-font);
   overflow: hidden;
 }

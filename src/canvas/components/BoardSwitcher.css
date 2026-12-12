@@ -7,10 +7,10 @@
 .lk-board-trigger {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 36px;
+  gap: 7px;
+  height: 48px;
   max-width: 220px;
-  padding: 0 10px;
+  padding: 0 14px 0 12px;
   border: 1px solid var(--lk-border);
   border-radius: var(--lk-radius-lg);
   background: var(--lk-surface-raised);
@@ -39,10 +39,10 @@
 
 .lk-board-menu {
   position: absolute;
-  top: calc(100% + 8px);
+  top: calc(100% + 12px);
   left: 0;
-  z-index: 300;
-  width: 260px;
+  z-index: var(--lk-z-menu);
+  width: 248px;
   padding: 6px;
   border: 1px solid var(--lk-border);
   border-radius: var(--lk-radius);
@@ -64,15 +64,29 @@
 }
 
 .lk-board-select {
+  display: flex;
   flex: 1;
+  align-items: center;
+  gap: 7px;
   min-width: 0;
-  padding: 6px 8px;
+  padding: 7px 6px;
   border: none;
+  border-radius: var(--lk-radius-sm);
   background: none;
   color: var(--lk-text);
   font-size: 13px;
   text-align: left;
   cursor: pointer;
+}
+
+/* 选中打勾位：始终占位，避免名称左右跳动 */
+.lk-board-check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  color: var(--lk-accent);
 }
 
 .lk-board-item-name {
@@ -95,28 +109,36 @@
 
 .lk-board-actions {
   display: flex;
-  gap: 2px;
+  flex: none;
+  gap: 1px;
   opacity: 0;
   transition: opacity var(--lk-duration) var(--lk-ease);
 }
 
 .lk-board-item:hover .lk-board-actions,
+.lk-board-item:focus-within .lk-board-actions,
 .lk-board-item.is-active .lk-board-actions {
   opacity: 1;
+}
+
+/* 触屏没有 hover：按钮常驻 */
+@media (hover: none) {
+  .lk-board-actions {
+    opacity: 1;
+  }
 }
 
 .lk-board-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: none;
   border-radius: var(--lk-radius-sm);
   background: transparent;
   color: var(--lk-text-muted);
-  font-size: 12px;
   cursor: pointer;
 }
 
@@ -131,22 +153,37 @@
 }
 
 .lk-board-new {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   width: 100%;
   margin-top: 4px;
   padding: 8px;
-  border: 1px dashed var(--lk-border-strong);
+  border: 1px solid var(--lk-border);
   border-radius: var(--lk-radius-sm);
-  background: none;
+  background: var(--lk-surface-muted);
   color: var(--lk-text-secondary);
   font-size: 13px;
   cursor: pointer;
   transition:
     background-color var(--lk-duration) var(--lk-ease),
-    border-color var(--lk-duration) var(--lk-ease);
+    border-color var(--lk-duration) var(--lk-ease),
+    color var(--lk-duration) var(--lk-ease);
 }
 
 .lk-board-new:hover {
   border-color: var(--lk-accent);
   background: var(--lk-accent-soft);
   color: var(--lk-accent);
+}
+
+/* 菜单标题 */
+.lk-board-menu-title {
+  padding: 4px 8px 6px;
+  color: var(--lk-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }

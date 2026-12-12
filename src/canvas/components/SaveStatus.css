@@ -48,7 +48,7 @@
   position: absolute;
   right: 128px;
   bottom: 16px;
-  z-index: 40;
+  z-index: var(--lk-z-canvas-control);
   display: flex;
   align-items: center;
   height: 36px;

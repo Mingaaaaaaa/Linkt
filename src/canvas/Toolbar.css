@@ -3,7 +3,7 @@
 .lk-toolbar {
   position: fixed;
   top: 14px;
-  z-index: 1000;
+  z-index: var(--lk-z-toolbar);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -16,6 +16,8 @@
 
 .lk-toolbar-left {
   left: 16px;
+  /* 画板切换器单独成为一个胶囊，与菜单/撤销区分开 */
+  gap: 8px;
 }
 
 .lk-toolbar-center {

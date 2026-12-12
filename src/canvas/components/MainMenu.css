@@ -2,7 +2,7 @@
 
 .lk-menu-anchor {
   position: fixed;
-  z-index: 1250;
+  z-index: var(--lk-z-menu);
   animation: lk-pop-in 140ms var(--lk-ease);
 }
 

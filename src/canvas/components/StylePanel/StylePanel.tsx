@@ -18,7 +18,8 @@ interface StylePanelProps {
 
 export const StylePanel: React.FC<StylePanelProps> = ({
   selectedElements,
-  position = { x: 16, y: 76 },
+  // 顶部留出工具栏高度（工具栏 14px + 48px 胶囊），避免与工具栏/画板选单重叠
+  position = { x: 16, y: 92 },
   updateElement,
   startRecordingHistory,
   stopRecordingHistory,

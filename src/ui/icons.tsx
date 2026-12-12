@@ -101,6 +101,43 @@ export const CheckIcon = createIcon(<path d="M20 6L9 17l-5-5" />);
 
 export const ChevronDownIcon = createIcon(<path d="M6 9l6 6 6-6" />);
 
+/** 画板：叠放的两张卡片 */
+export const BoardIcon = createIcon(
+  <>
+    <rect x="3" y="4" width="13" height="16" rx="2" />
+    <path d="M19 8v11a2 2 0 0 1-2 2H9" />
+  </>,
+);
+
+/** 重命名 */
+export const PencilIcon = createIcon(
+  <>
+    <path d="M12 20h9" />
+    <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
+  </>,
+);
+
+/** 复制 */
+export const CopyIcon = createIcon(
+  <>
+    <rect x="9" y="9" width="11" height="11" rx="2" />
+    <path d="M5 15V5a2 2 0 0 1 2-2h10" />
+  </>,
+);
+
+/** 删除 */
+export const TrashIcon = createIcon(
+  <>
+    <path d="M3 6h18" />
+    <path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2" />
+    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+    <path d="M10 11v6M14 11v6" />
+  </>,
+);
+
+/** 新建 / 添加 */
+export const PlusIcon = createIcon(<path d="M12 5v14M5 12h14" />);
+
 export const SpinnerIcon: React.FC<IconProps> = ({ size = 16 }) => (
   <svg
     width={size}

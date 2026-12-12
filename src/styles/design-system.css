@@ -4,6 +4,23 @@
    ========================================================================== */
 
 :root {
+  /* ------------------------------------------------------------------ 层级规范
+     画布控件  40     缩放 / 保存状态（贴着画布边缘）
+     属性面板  60     样式面板（可被工具栏 / 菜单遮住）
+     工具栏  1000     顶部工具条
+     下拉菜单 1100    主菜单、画板菜单（必须高于工具栏与其面板）
+     AI 面板 1200     逐帧播放面板
+     模态框  1300     对话框（比一切浮层都高）
+     提示条  2000     Toast
+     ---------------------------------------------------------------------- */
+  --lk-z-canvas-control: 40;
+  --lk-z-panel: 60;
+  --lk-z-toolbar: 1000;
+  --lk-z-menu: 1100;
+  --lk-z-ai-panel: 1200;
+  --lk-z-modal: 1300;
+  --lk-z-toast: 2000;
+
   /* 品牌色（靛蓝 → 紫） */
   --lk-accent: #6366f1;
   --lk-accent-hover: #4f46e5;
@@ -407,7 +424,7 @@ textarea {
 .lk-overlay {
   position: fixed;
   inset: 0;
-  z-index: 1300;
+  z-index: var(--lk-z-modal);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -525,7 +542,8 @@ textarea {
 /* 工具提示 */
 .lk-tooltip {
   position: fixed;
-  z-index: 2000;
+  /* 提示必须高于所有浮层，包括模态框 */
+  z-index: 2100;
   padding: 5px 9px;
   border-radius: var(--lk-radius-sm);
   background: #18181b;
