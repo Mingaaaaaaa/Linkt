@@ -113,7 +113,11 @@ export const BoardSwitcher: React.FC<BoardSwitcherProps> = ({
       </button>
 
       {open ? (
-        <div className="lk-board-menu" role="listbox">
+        <div
+          className="lk-board-menu"
+          role="listbox"
+          data-lk-overlay-open="true"
+        >
           <div className="lk-board-menu-title">画板</div>
           {boards.map((board) => (
             <div

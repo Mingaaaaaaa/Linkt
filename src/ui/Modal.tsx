@@ -44,6 +44,7 @@ export const Modal: React.FC<ModalProps> = ({
     // biome-ignore lint/a11y/noStaticElementInteractions: 遮罩点击关闭是鼠标辅助操作，键盘用户可按 Esc 关闭
     <div
       className="lk-overlay"
+      data-lk-overlay-open="true"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

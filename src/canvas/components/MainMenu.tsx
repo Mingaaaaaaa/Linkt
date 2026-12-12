@@ -617,7 +617,12 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   const left = rect ? Math.min(rect.left, window.innerWidth - 300) : 16;
 
   return (
-    <div ref={menuRef} className="lk-menu-anchor" style={{ top, left }}>
+    <div
+      ref={menuRef}
+      className="lk-menu-anchor"
+      data-lk-overlay-open="true"
+      style={{ top, left }}
+    >
       <MainMenuContent {...contentProps} onClose={onClose} />
     </div>
   );
