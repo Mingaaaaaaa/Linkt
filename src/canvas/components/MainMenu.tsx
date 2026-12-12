@@ -1,6 +1,9 @@
 import type React from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { useCanvasStore } from '../../store';
+import { Modal } from '../../ui/Modal';
+import { Select } from '../../ui/Select';
+import { toast } from '../../ui/Toast';
 import type { ThemeMode } from '../../ui/theme';
 import {
   LEGACY_DEFAULT_BG,
@@ -22,6 +25,8 @@ import {
   PaletteIcon,
   SaveIcon,
   ScaleIcon,
+  SettingsIcon,
+  TrashIcon,
 } from './MenuIcons.tsx';
 
 const BACKGROUND_COLORS = [
@@ -37,6 +42,8 @@ const BACKGROUND_COLORS = [
 
 interface MainMenuContentProps {
   onClose: () => void;
+  /** 打开全局模型设置 */
+  onOpenModelSettings?: () => void;
   showGrid: boolean;
   onToggleGrid: () => void;
   viewBackgroundColor: string;
@@ -46,6 +53,7 @@ interface MainMenuContentProps {
 /** 菜单内容（不包含定位/外部点击逻辑，方便嵌入不同容器） */
 export const MainMenuContent: React.FC<MainMenuContentProps> = ({
   onClose,
+  onOpenModelSettings,
   showGrid,
   onToggleGrid,
   viewBackgroundColor,
@@ -66,11 +74,20 @@ export const MainMenuContent: React.FC<MainMenuContentProps> = ({
   );
   const scrollX = useCanvasStore((state) => state.scrollX);
   const scrollY = useCanvasStore((state) => state.scrollY);
+  const replaceAllElementsWithHistory = useCanvasStore(
+    (state) => state.replaceAllElementsWithHistory,
+  );
+  const setViewBackgroundColor = useCanvasStore(
+    (state) => state.setViewBackgroundColor,
+  );
+  const undo = useCanvasStore((state) => state.undo);
+  const clearCanvas = useCanvasStore((state) => state.clearCanvas);
 
   const themeMode = useThemeStore((state) => state.mode);
   const setThemeMode = useThemeStore((state) => state.setMode);
 
   const [scaleExpanded, setScaleExpanded] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
 
   const exportState = {
     // 导出时始终使用具体颜色（未设置时取当前主题底色）
@@ -83,44 +100,114 @@ export const MainMenuContent: React.FC<MainMenuContentProps> = ({
   };
 
   const handleExportToPNG = () => {
-    exportToPNG({
-      elements: getNonDeletedElements(),
+    const list = getNonDeletedElements();
+    if (list.length === 0) {
+      toast.info('画布是空的，没有可导出的内容');
+      onClose();
+      return;
+    }
+    // 导出始终针对整张画布：显式忽略当前选中，避免只导出选中元素造成困惑
+    void exportToPNG({
+      elements: list,
       appState: exportState,
+      exportWithoutSelection: true,
       exportBackground: true,
       exportPadding: 10,
       exportScale: 2,
-    });
+    })
+      .then(() => toast.success(`已导出 PNG（${list.length} 个元素）`))
+      .catch((error) =>
+        toast.error(
+          `导出 PNG 失败：${error instanceof Error ? error.message : '未知错误'}`,
+        ),
+      );
     onClose();
   };
 
   const handleExportToSVG = () => {
-    exportToSVG({
-      elements: getNonDeletedElements(),
+    const list = getNonDeletedElements();
+    if (list.length === 0) {
+      toast.info('画布是空的，没有可导出的内容');
+      onClose();
+      return;
+    }
+    void exportToSVG({
+      elements: list,
       appState: exportState,
+      exportWithoutSelection: true,
       exportBackground: true,
       exportPadding: 10,
-    });
+    })
+      .then(() => toast.success(`已导出 SVG（${list.length} 个元素）`))
+      .catch((error) =>
+        toast.error(
+          `导出 SVG 失败：${error instanceof Error ? error.message : '未知错误'}`,
+        ),
+      );
     onClose();
   };
 
   const handleSaveToLinkt = () => {
-    saveToLinkt({
-      elements: getNonDeletedElements(),
+    const list = getNonDeletedElements();
+    void saveToLinkt({
+      elements: list,
       appState: { ...exportState, showGrid },
+      exportWithoutSelection: true,
       exportBackground: true,
       exportPadding: 10,
       filename: `linkt-canvas-${new Date().toISOString().slice(0, 10)}.linkt`,
-    });
+    })
+      .then(() => toast.success(`已保存到本地（${list.length} 个元素）`))
+      .catch((error) =>
+        toast.error(
+          `保存失败：${error instanceof Error ? error.message : '未知错误'}`,
+        ),
+      );
     onClose();
   };
 
   const handleImportFile = () => fileInputRef.current?.click();
 
-  const handleFileSelected = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (file) importFromLinkt(file);
-    if (fileInputRef.current) fileInputRef.current.value = '';
+  const handleClearConfirmed = () => {
+    const removed = getNonDeletedElements().length;
+    clearCanvas();
+    setConfirmClear(false);
     onClose();
+    toast.success(`已清空画布（${removed} 个元素）`, {
+      label: '撤销',
+      onClick: () => undo(),
+    });
+  };
+
+  const handleFileSelected = async (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const file = event.target.files?.[0];
+    if (fileInputRef.current) fileInputRef.current.value = '';
+    if (!file) return;
+
+    try {
+      const imported = await importFromLinkt(file);
+      if (!imported) {
+        toast.error('文件内容为空，未导入任何内容');
+        return;
+      }
+      // 导入是可撤销的操作：先记录当前状态
+      replaceAllElementsWithHistory(imported.elements);
+      if (imported.appState?.viewBackgroundColor) {
+        setViewBackgroundColor(imported.appState.viewBackgroundColor);
+      }
+      toast.success(
+        `已打开「${file.name}」，共 ${imported.elements.length} 个元素`,
+        { label: '撤销', onClick: () => undo() },
+      );
+    } catch (error) {
+      toast.error(
+        `打开文件失败：${error instanceof Error ? error.message : '文件格式不正确'}`,
+      );
+    } finally {
+      onClose();
+    }
   };
 
   return (
@@ -213,22 +300,25 @@ export const MainMenuContent: React.FC<MainMenuContentProps> = ({
                 label="显示比例尺"
               />
             </div>
-            <label className="lk-menu-inline">
+            <div className="lk-menu-inline">
               <span>单位</span>
-              <select
-                className="lk-select lk-select-sm"
-                value={rulerUnit}
-                disabled={!showRulers}
-                onChange={(e) =>
-                  setRulerUnit(e.target.value as 'px' | 'cm' | 'mm' | 'in')
-                }
-              >
-                <option value="px">像素 (px)</option>
-                <option value="cm">厘米 (cm)</option>
-                <option value="mm">毫米 (mm)</option>
-                <option value="in">英寸 (in)</option>
-              </select>
-            </label>
+              <div className="lk-menu-select">
+                <Select
+                  value={rulerUnit}
+                  onChange={(value) =>
+                    setRulerUnit(value as 'px' | 'cm' | 'mm' | 'in')
+                  }
+                  disabled={!showRulers}
+                  options={[
+                    { value: 'px', label: '像素 (px)' },
+                    { value: 'cm', label: '厘米 (cm)' },
+                    { value: 'mm', label: '毫米 (mm)' },
+                    { value: 'in', label: '英寸 (in)' },
+                  ]}
+                  aria-label="比例尺单位"
+                />
+              </div>
+            </div>
             <div className="lk-menu-hint">
               当前缩放 {Math.round(zoom.value * 100)}%
             </div>
@@ -272,6 +362,18 @@ export const MainMenuContent: React.FC<MainMenuContentProps> = ({
           </div>
         </MenuRow>
         <MenuRow
+          icon={<TrashIcon size={16} />}
+          label="清空画布"
+          onClick={() => {
+            if (getNonDeletedElements().length === 0) {
+              toast.info('画布已经是空的');
+              onClose();
+              return;
+            }
+            setConfirmClear(true);
+          }}
+        />
+        <MenuRow
           icon={<ExportIcon size={16} />}
           label="导出图片"
           chevron
@@ -297,6 +399,49 @@ export const MainMenuContent: React.FC<MainMenuContentProps> = ({
       </MenuSection>
 
       <div className="lk-menu-separator" />
+
+      <MenuRow
+        icon={<SettingsIcon size={16} />}
+        label="模型设置"
+        onClick={() => {
+          onClose();
+          onOpenModelSettings?.();
+        }}
+      />
+
+      <div className="lk-menu-separator" />
+
+      {confirmClear ? (
+        <Modal
+          open
+          onClose={() => setConfirmClear(false)}
+          title="清空画布"
+          width={420}
+          footer={
+            <>
+              <button
+                type="button"
+                className="lk-btn"
+                onClick={() => setConfirmClear(false)}
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                className="lk-btn lk-btn-danger"
+                onClick={handleClearConfirmed}
+              >
+                清空
+              </button>
+            </>
+          }
+        >
+          <p style={{ margin: 0, lineHeight: 1.6 }}>
+            将移除画布上的全部 {getNonDeletedElements().length}{' '}
+            个元素，此操作可以撤销。
+          </p>
+        </Modal>
+      ) : null}
 
       <MenuRow
         icon={<GithubIcon size={16} />}

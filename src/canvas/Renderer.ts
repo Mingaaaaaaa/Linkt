@@ -1,7 +1,3 @@
-import rough from 'roughjs';
-import type { RoughCanvas } from 'roughjs/bin/canvas';
-import type { RoughGenerator } from 'roughjs/bin/generator';
-import { resolveCanvasBackground } from '../ui/theme';
 import type {
   AppState,
   ExcalidrawFreeDrawElement,
@@ -9,20 +5,6 @@ import type {
   ExcalidrawTextElement,
   NonDeletedExcalidrawElement,
 } from './types';
-
-/** 渲染仅依赖这些状态字段，导出时不必构造完整 AppState */
-export type RenderAppState = Pick<
-  AppState,
-  | 'viewBackgroundColor'
-  | 'zoom'
-  | 'scrollX'
-  | 'scrollY'
-  | 'selectedElementIds'
-  | 'showGrid'
-> & {
-  /** 网格间距，未提供时使用默认值 20 */
-  gridSize?: number;
-};
 
 // 定义拉伸点的位置
 export enum ResizeHandle {
@@ -34,13 +16,120 @@ export enum ResizeHandle {
   End = 'end',
 }
 
+/** rough.js 生成的形状（Drawable），可被 RoughCanvas.draw 直接绘制 */
+type RoughShape = ReturnType<ReturnType<RoughModule['generator']>['rectangle']>;
+
+/**
+ * Canvas alpha for a free-draw stroke.
+ *
+ * Elements store opacity as a percentage (0..100). The free-draw path used to pass that
+ * percentage straight to `ctx.globalAlpha` while an already-scaled alpha was still
+ * active, so a 50% stroke was painted at 25% and later elements inherited the raw value.
+ */
+export const strokeAlphaForOpacity = (opacity: number | undefined): number => {
+  const pct =
+    opacity === undefined || !Number.isFinite(opacity) ? 100 : opacity;
+  return Math.min(1, Math.max(0, pct / 100));
+};
+
+interface ShapeCacheEntry {
+  shapes: RoughShape[];
+  lastUsed: number;
+}
+
+const MAX_CACHED_SHAPES = 4000;
+
+/**
+ * Elements created by the AI frame-by-frame player are inserted hidden and revealed
+ * once the pen stroke reaches them (`markHidden` / `markVisible` in ai/frame). A hidden
+ * element must not be drawn, otherwise it pops in fully at the start of the step and the
+ * stroke animation is pointless.
+ */
+const isAiHidden = (el: NonDeletedExcalidrawElement): boolean =>
+  (el as NonDeletedExcalidrawElement & { __aiHidden?: boolean }).__aiHidden ===
+  true;
+
+/** Everything that can change a rough-generated shape's geometry or appearance. */
+const shapeKey = (el: NonDeletedExcalidrawElement): string =>
+  `${el.id}\u0000${el.type}\u0000${el.width}\u0000${el.height}\u0000${el.strokeColor}\u0000` +
+  `${el.backgroundColor}\u0000${el.fillStyle}\u0000${el.strokeWidth}\u0000${el.roughness}\u0000${el.seed ?? 0}`;
+
+/**
+ * roughjs (~68 kB minified) is only needed to give shapes their hand-drawn look. It is
+ * loaded on first use so it never blocks first paint: until it arrives, shapes are drawn
+ * with plain canvas strokes/fills, then repainted in the sketch style once loaded.
+ */
+type RoughModule = typeof import('roughjs').default;
+
+let roughModule: RoughModule | null = null;
+let roughLoading: Promise<RoughModule> | null = null;
+const roughWaiters = new Set<() => void>();
+
+/** Starts (or joins) the dynamic import; resolves with the roughjs module. */
+export const loadRough = (): Promise<RoughModule> => {
+  if (roughModule) return Promise.resolve(roughModule);
+  if (!roughLoading) {
+    roughLoading = import('roughjs').then((mod) => {
+      roughModule = (mod.default ?? mod) as RoughModule;
+      // wake every renderer that painted a placeholder frame in the meantime
+      for (const notify of roughWaiters) notify();
+      roughWaiters.clear();
+      return roughModule;
+    });
+  }
+  return roughLoading;
+};
+
+/** Synchronous access for tests and for the repaint path. */
+export const getLoadedRough = (): RoughModule | null => roughModule;
+
+/** 渲染只需要这些状态字段，导出时无需构造完整 AppState */
+export type RenderAppState = Pick<
+  AppState,
+  | 'viewBackgroundColor'
+  | 'zoom'
+  | 'scrollX'
+  | 'scrollY'
+  | 'selectedElementIds'
+  | 'showGrid'
+> & {
+  /** 网格间距，缺省时使用 20 */
+  gridSize?: number;
+};
+
 export class Renderer {
   private canvas: HTMLCanvasElement;
-  private roughCanvas: RoughCanvas;
+  private roughCanvas: ReturnType<RoughModule['canvas']> | null = null;
+  private onRoughReady: (() => void) | null = null;
   private ctx: CanvasRenderingContext2D;
-  private roughGenerators: Map<string, RoughGenerator> = new Map();
+  /**
+   * Generated rough.js shapes, keyed by every property that affects their geometry.
+   * The original code re-ran generator.rectangle/ellipse/line for every element on
+   * every frame (~50 µs each); a shape only needs regenerating when the element
+   * resizes or changes style (moving/panning/zooming reuse the cached geometry).
+   */
+  private shapeCache: Map<string, ShapeCacheEntry> = new Map();
+  private frame = 0;
   private imageCache: Map<string, HTMLImageElement> = new Map();
   private loadingImages: Set<string> = new Set();
+  private currentElements: readonly NonDeletedExcalidrawElement[] = [];
+  private currentAppState: RenderAppState | null = null;
+  /** 设备像素比：画布按物理像素渲染，避免高分屏模糊 */
+  private dpr = 1;
+
+  /** 画布的 CSS 逻辑尺寸 */
+  private get logicalWidth() {
+    return this.canvas.width / this.dpr;
+  }
+
+  private get logicalHeight() {
+    return this.canvas.height / this.dpr;
+  }
+
+  /** 由外部在改变 canvas.width/height 后调用 */
+  setPixelRatio(ratio: number) {
+    this.dpr = Math.max(1, ratio);
+  }
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -49,355 +138,367 @@ export class Renderer {
       throw new Error('无法获取 2D 渲染上下文');
     }
     this.ctx = context;
-    this.roughCanvas = rough.canvas(canvas);
+    if (roughModule) this.roughCanvas = roughModule.canvas(canvas);
+    void loadRough();
   }
+
+  /** Repaint once roughjs has loaded (the placeholder frame was plain strokes). */
+  onRoughLoaded(callback: () => void) {
+    if (roughModule) {
+      this.roughCanvas =
+        this.roughCanvas ?? (roughModule as RoughModule).canvas(this.canvas);
+      void loadRough().then(() => {
+        this.roughCanvas = (roughModule as RoughModule).canvas(this.canvas);
+        callback();
+      });
+      return;
+    }
+    this.onRoughReady = callback;
+    roughWaiters.add(this.handleRoughReady);
+  }
+
+  private handleRoughReady = () => {
+    this.roughCanvas = (roughModule as RoughModule).canvas(this.canvas);
+    const cb = this.onRoughReady;
+    this.onRoughReady = null;
+    cb?.();
+  };
 
   render(
     elements: readonly NonDeletedExcalidrawElement[],
-    appState: AppState | RenderAppState,
+    appState: RenderAppState,
   ) {
-    if (!this.ctx) {
-      return;
-    }
-
-    // 保存当前元素和状态
+    if (!this.ctx) return;
     this.currentElements = elements;
     this.currentAppState = appState;
+    this.frame++;
 
-    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    this.ctx.save();
-    this.ctx.translate(appState.scrollX, appState.scrollY);
-    this.ctx.scale(appState.zoom.value, appState.zoom.value);
+    const { ctx } = this;
+    const dpr = this.dpr;
+    // canvas.width/height 是设备像素，逻辑尺寸要除以 dpr
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.save();
+    // 先在设备像素上放大，再应用滚动与缩放，避免 Retina 下被拉伸模糊
+    ctx.scale(dpr, dpr);
+    ctx.translate(appState.scrollX, appState.scrollY);
+    ctx.scale(appState.zoom.value, appState.zoom.value);
 
-    // 绘制背景
     this.renderBackground(appState);
+    if (appState.showGrid === true) this.renderGrid(appState);
 
-    // 修改网格渲染条件判断，使用严格判断
-    if (appState.showGrid === true) {
-      this.renderGrid(appState as RenderAppState);
+    for (let i = 0; i < elements.length; i++) {
+      if (isAiHidden(elements[i])) continue;
+      this.renderElement(elements[i], appState);
     }
 
-    // 绘制元素（AI 逐帧播放中尚未落笔的元素会被跳过）
-    elements.forEach((element) => {
-      this.renderElement(
-        element,
-        appState as RenderAppState,
-        (element as NonDeletedExcalidrawElement & { __aiHidden?: boolean })
-          .__aiHidden === true,
-      );
-    });
-
-    this.ctx.restore();
+    ctx.restore();
+    this.pruneShapeCache();
   }
 
-  private renderBackground(appState: AppState | RenderAppState) {
-    // 未设置（或仍是旧版默认灰色）时背景跟随主题
-    this.ctx.fillStyle = resolveCanvasBackground(appState.viewBackgroundColor);
+  private renderBackground(appState: RenderAppState) {
+    const z = appState.zoom.value;
+    this.ctx.fillStyle = appState.viewBackgroundColor;
     this.ctx.fillRect(
-      -appState.scrollX / appState.zoom.value,
-      -appState.scrollY / appState.zoom.value,
-      this.canvas.width / appState.zoom.value,
-      this.canvas.height / appState.zoom.value,
+      -appState.scrollX / z,
+      -appState.scrollY / z,
+      this.logicalWidth / z,
+      this.logicalHeight / z,
     );
   }
 
-  // 添加网格渲染方法
   private renderGrid(appState: RenderAppState) {
     const { gridSize, zoom, scrollX, scrollY } = appState;
     const actualGridSize = gridSize || 20;
+    const z = zoom.value;
 
     const gridColor = 'rgba(0, 0, 0, 0.1)';
     this.ctx.save();
     this.ctx.strokeStyle = gridColor;
-    this.ctx.lineWidth = 1 / zoom.value;
+    // 线宽固定为 1 个屏幕像素（1 设备像素），避免缩放后发虚
+    this.ctx.lineWidth = 1 / (z * this.dpr);
+    // 半像素偏移：整数坐标 + 0.5 的线在 1px 宽度下才落在像素中心
+    const half = 0.5 / (z * this.dpr);
 
-    // 计算可见区域的网格线
-    const startX =
-      Math.floor(-scrollX / zoom.value / actualGridSize) * actualGridSize;
-    const startY =
-      Math.floor(-scrollY / zoom.value / actualGridSize) * actualGridSize;
-    const endX = startX + this.canvas.width / zoom.value + actualGridSize * 2;
-    const endY = startY + this.canvas.height / zoom.value + actualGridSize * 2;
+    const startX = Math.floor(-scrollX / z / actualGridSize) * actualGridSize;
+    const startY = Math.floor(-scrollY / z / actualGridSize) * actualGridSize;
+    const endX = startX + this.logicalWidth / z + actualGridSize * 2;
+    const endY = startY + this.logicalHeight / z + actualGridSize * 2;
 
-    // 绘制垂直线
+    // One path for all lines: a single stroke() call instead of two per line.
+    this.ctx.beginPath();
     for (let x = startX; x < endX; x += actualGridSize) {
-      this.ctx.beginPath();
-      this.ctx.moveTo(x, startY);
-      this.ctx.lineTo(x, endY);
-      this.ctx.stroke();
+      const px = Math.round(x * z * this.dpr) / (z * this.dpr) + half;
+      this.ctx.moveTo(px, startY);
+      this.ctx.lineTo(px, endY);
     }
-
-    // 绘制水平线
     for (let y = startY; y < endY; y += actualGridSize) {
-      this.ctx.beginPath();
-      this.ctx.moveTo(startX, y);
-      this.ctx.lineTo(endX, y);
-      this.ctx.stroke();
+      const py = Math.round(y * z * this.dpr) / (z * this.dpr) + half;
+      this.ctx.moveTo(startX, py);
+      this.ctx.lineTo(endX, py);
     }
-
+    this.ctx.stroke();
     this.ctx.restore();
   }
 
-  private getRoughGenerator(
-    element: NonDeletedExcalidrawElement,
-  ): RoughGenerator {
-    // 使用元素的 id 和 seed 作为缓存键
-    const key = `${element.id}_${element.seed || 0}`;
-    const cached = this.roughGenerators.get(key);
-    if (cached) return cached;
-
-    // 创建新的 rough 生成器并缓存
-    const generator = rough.generator();
-    this.roughGenerators.set(key, generator);
-    return generator;
+  private roughOptions(el: NonDeletedExcalidrawElement) {
+    return {
+      stroke: el.strokeColor,
+      fill: el.backgroundColor,
+      fillStyle: el.fillStyle,
+      strokeWidth: el.strokeWidth,
+      roughness: el.roughness,
+      seed: el.seed || 0,
+    };
   }
 
-  /**
-   * 渲染单个元素。aiHidden 为 true 时元素仍然存在但暂时不绘制，
-   * 用于 AI 逐帧绘图的“落笔前隐藏”效果。
-   */
-  renderElement(
+  /** Returns cached rough shapes for `el`, generating (and caching) them when needed. */
+  private shapesFor(el: NonDeletedExcalidrawElement): RoughShape[] {
+    const key = shapeKey(el);
+    const hit = this.shapeCache.get(key);
+    if (hit) {
+      hit.lastUsed = this.frame;
+      return hit.shapes;
+    }
+    const generator = (roughModule as RoughModule).generator();
+    const options = this.roughOptions(el);
+    let shapes: RoughShape[];
+    switch (el.type) {
+      case 'rectangle':
+        shapes = [generator.rectangle(0, 0, el.width, el.height, options)];
+        break;
+      case 'ellipse':
+        shapes = [
+          generator.ellipse(
+            el.width / 2,
+            el.height / 2,
+            el.width,
+            el.height,
+            options,
+          ),
+        ];
+        break;
+      case 'line':
+      case 'arrow':
+        shapes = [generator.line(0, 0, el.width, el.height, options)];
+        break;
+      default:
+        shapes = [];
+    }
+    this.shapeCache.set(key, { shapes, lastUsed: this.frame });
+    return shapes;
+  }
+
+  /** Drops shapes that were not used recently, so long sessions do not leak memory. */
+  private pruneShapeCache() {
+    if (this.shapeCache.size <= MAX_CACHED_SHAPES) return;
+    const cutoff = this.frame - 120;
+    for (const [key, entry] of this.shapeCache) {
+      if (entry.lastUsed < cutoff) this.shapeCache.delete(key);
+    }
+    // Still too large (e.g. a single huge scene changed wholesale): drop the oldest half.
+    if (this.shapeCache.size > MAX_CACHED_SHAPES) {
+      const byAge = [...this.shapeCache.entries()].sort(
+        (a, b) => a[1].lastUsed - b[1].lastUsed,
+      );
+      for (let i = 0; i < byAge.length / 2; i++)
+        this.shapeCache.delete(byAge[i][0]);
+    }
+  }
+
+  private renderElement(
     element: NonDeletedExcalidrawElement,
     appState: RenderAppState,
-    aiHidden = false,
   ) {
-    if (aiHidden) return;
-
-    this.ctx.save();
-    this.ctx.translate(
+    const { ctx } = this;
+    ctx.save();
+    ctx.translate(
       element.x + element.width / 2,
       element.y + element.height / 2,
     );
-    this.ctx.rotate(element.angle);
-    this.ctx.translate(-element.width / 2, -element.height / 2);
-
-    // 设置元素的透明度
-    this.ctx.globalAlpha =
+    ctx.rotate(element.angle);
+    ctx.translate(-element.width / 2, -element.height / 2);
+    ctx.globalAlpha =
       (element.opacity !== undefined ? element.opacity : 100) / 100;
 
-    const isSelected = appState.selectedElementIds[element.id];
-    const options = {
-      stroke: element.strokeColor,
-      fill: element.backgroundColor,
-      fillStyle: element.fillStyle,
-      strokeWidth: element.strokeWidth,
-      roughness: element.roughness,
-      seed: element.seed || 0,
-    };
-
-    // 获取或创建 rough 生成器
-    const generator = this.getRoughGenerator(element);
-
     switch (element.type) {
-      case 'rectangle': {
-        const shape = generator.rectangle(
-          0,
-          0,
-          element.width,
-          element.height,
-          options,
-        );
-        this.roughCanvas.draw(shape);
-        break;
-      }
-      case 'ellipse': {
-        const shape = generator.ellipse(
-          element.width / 2,
-          element.height / 2,
-          element.width,
-          element.height,
-          options,
-        );
-        this.roughCanvas.draw(shape);
-        break;
-      }
-      case 'line': {
-        const shape = generator.line(
-          0,
-          0,
-          element.width,
-          element.height,
-          options,
-        );
-        this.roughCanvas.draw(shape);
-        break;
-      }
+      case 'rectangle':
+      case 'ellipse':
+      case 'line':
       case 'arrow': {
-        // 绘制箭头线条
-        const shape = generator.line(
-          0,
-          0,
-          element.width,
-          element.height,
-          options,
-        );
-        this.roughCanvas.draw(shape);
-
-        // 绘制箭头头部
-        this.drawArrowhead(element.width, element.height, options.stroke);
+        if (!this.roughCanvas) {
+          // First paint before roughjs finished loading: draw the plain shape so
+          // the canvas is never blank, then repaint in sketch style on arrival.
+          this.drawPlainShape(element);
+          if (element.type === 'arrow')
+            this.drawArrowhead(
+              element.width,
+              element.height,
+              element.strokeColor,
+            );
+          break;
+        }
+        for (const shape of this.shapesFor(element))
+          this.roughCanvas.draw(shape);
+        if (element.type === 'arrow')
+          this.drawArrowhead(
+            element.width,
+            element.height,
+            element.strokeColor,
+          );
         break;
       }
-      case 'text': {
-        const textElement = element as ExcalidrawTextElement;
-        this.ctx.font = `${textElement.fontSize || 20}px ${textElement.fontFamily || 'sans-serif'}`;
-        this.ctx.fillStyle = element.strokeColor;
-        this.ctx.textAlign = textElement.textAlign || 'left';
-        this.ctx.textBaseline = 'top';
-
-        // 渲染文本内容
-        const text = textElement.text || '双击编辑文本';
-        const lines = text.split('\n');
-        const lineHeight = (textElement.fontSize || 20) * 1.2;
-
-        lines.forEach((line, index) => {
-          this.ctx.fillText(line, 0, index * lineHeight);
-        });
+      case 'text':
+        this.renderTextElement(element as ExcalidrawTextElement);
         break;
-      }
       case 'freeDraw':
-        this.renderFreeDrawElement(
-          this.ctx,
-          element as ExcalidrawFreeDrawElement,
-          appState,
-        );
+        this.renderFreeDrawElement(element as ExcalidrawFreeDrawElement);
         break;
       case 'image':
-        this.renderImageElement(this.ctx, element as ExcalidrawImageElement);
+        this.renderImageElement(element as ExcalidrawImageElement);
         break;
     }
 
-    // 如果元素被选中，绘制选中框和拉伸点
-    if (isSelected) {
+    if (appState.selectedElementIds[element.id]) {
       // 重置透明度，确保选择框和控制点不受透明度影响
-      this.ctx.globalAlpha = 1;
+      ctx.globalAlpha = 1;
       this.renderSelectionBorder(element, appState);
       this.renderResizeHandles(element, appState);
     }
+    ctx.restore();
+  }
 
-    this.ctx.restore();
+  /** Plain canvas rendering used only until the roughjs chunk arrives. */
+  private drawPlainShape(element: NonDeletedExcalidrawElement) {
+    const { ctx } = this;
+    ctx.beginPath();
+    if (element.type === 'ellipse') {
+      ctx.ellipse(
+        element.width / 2,
+        element.height / 2,
+        element.width / 2,
+        element.height / 2,
+        0,
+        0,
+        Math.PI * 2,
+      );
+    } else if (element.type === 'rectangle') {
+      ctx.rect(0, 0, element.width, element.height);
+    } else {
+      ctx.moveTo(0, 0);
+      ctx.lineTo(element.width, element.height);
+    }
+    if (
+      element.type !== 'line' &&
+      element.type !== 'arrow' &&
+      element.backgroundColor !== 'transparent'
+    ) {
+      ctx.fillStyle = element.backgroundColor;
+      ctx.fill();
+    }
+    if (element.strokeWidth > 0) {
+      ctx.strokeStyle = element.strokeColor;
+      ctx.lineWidth = element.strokeWidth;
+      ctx.stroke();
+    }
+  }
+
+  private renderTextElement(element: ExcalidrawTextElement) {
+    const { ctx } = this;
+    const fontSize = element.fontSize || 20;
+    ctx.font = `${fontSize}px ${element.fontFamily || 'sans-serif'}`;
+    ctx.fillStyle = element.strokeColor;
+    ctx.textAlign = element.textAlign || 'left';
+    ctx.textBaseline = 'top';
+    const lines = (element.text || '双击编辑文本').split('\n');
+    const lineHeight = fontSize * 1.2;
+    for (let i = 0; i < lines.length; i++)
+      ctx.fillText(lines[i], 0, i * lineHeight);
   }
 
   // 绘制箭头头部
   private drawArrowhead(x: number, y: number, color: string) {
+    const { ctx } = this;
     const arrowSize = 10;
-    this.ctx.fillStyle = color;
-
-    // 计算箭头方向
+    ctx.fillStyle = color;
     const angle = Math.atan2(y, x);
-    const reverseAngle = angle;
-
-    this.ctx.save();
-    this.ctx.translate(x, y);
-
-    // 绘制三角形箭头
-    this.ctx.beginPath();
-    this.ctx.moveTo(2, 0);
-    this.ctx.lineTo(
-      -arrowSize * Math.cos(reverseAngle - Math.PI / 6),
-      -arrowSize * Math.sin(reverseAngle - Math.PI / 6),
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.beginPath();
+    ctx.moveTo(2, 0);
+    ctx.lineTo(
+      -arrowSize * Math.cos(angle - Math.PI / 6),
+      -arrowSize * Math.sin(angle - Math.PI / 6),
     );
-    this.ctx.lineTo(
-      -arrowSize * Math.cos(reverseAngle + Math.PI / 6),
-      -arrowSize * Math.sin(reverseAngle + Math.PI / 6),
+    ctx.lineTo(
+      -arrowSize * Math.cos(angle + Math.PI / 6),
+      -arrowSize * Math.sin(angle + Math.PI / 6),
     );
-    this.ctx.closePath();
-    this.ctx.fill();
-
-    this.ctx.restore();
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
   }
 
   private renderSelectionBorder(
     element: NonDeletedExcalidrawElement,
     appState: Pick<AppState, 'zoom'>,
   ) {
-    this.ctx.strokeStyle = 'blue';
-    this.ctx.lineWidth = 1 / appState?.zoom?.value || 1;
+    const { ctx } = this;
+    // `1 / z || 1` keeps the original behaviour when zoom is 0 (falls back to 1).
+    ctx.strokeStyle = 'blue';
+    ctx.lineWidth = 1 / (appState?.zoom?.value || 1);
+    if (element.type === 'line' || element.type === 'arrow') return;
+    ctx.strokeRect(-4, -4, element.width + 8, element.height + 8);
+  }
 
+  /** Positions of the resize handles, in element-local coordinates. */
+  private handlePositions(
+    element: NonDeletedExcalidrawElement,
+    handleSize: number,
+  ): { x: number; y: number }[] {
     if (element.type === 'line' || element.type === 'arrow') {
-      // 对于线条和箭头，不绘制选中框，只绘制拉伸点
-      return;
+      return [
+        { x: -handleSize / 2, y: -handleSize / 2 },
+        {
+          x: element.width - handleSize / 2,
+          y: element.height - handleSize / 2,
+        },
+      ];
     }
-
-    this.ctx.strokeRect(-4, -4, element.width + 8, element.height + 8);
+    return [
+      { x: -4 - handleSize / 2, y: -4 - handleSize / 2 },
+      { x: element.width + 4 - handleSize / 2, y: -4 - handleSize / 2 },
+      {
+        x: element.width + 4 - handleSize / 2,
+        y: element.height + 4 - handleSize / 2,
+      },
+      { x: -4 - handleSize / 2, y: element.height + 4 - handleSize / 2 },
+    ];
   }
 
   private renderResizeHandles(
     element: NonDeletedExcalidrawElement,
     appState: Pick<AppState, 'zoom'>,
   ) {
-    const handleSize = 8 / appState.zoom.value;
-
-    if (element.type === 'line' || element.type === 'arrow') {
-      // 对于线条和箭头，只在两端绘制拉伸点
-      const handlePositions = [
-        {
-          x: 0 - handleSize / 2,
-          y: 0 - handleSize / 2,
-          cursor: 'move',
-          handle: ResizeHandle.Start,
-        },
-        {
-          x: element.width - handleSize / 2,
-          y: element.height - handleSize / 2,
-          cursor: 'move',
-          handle: ResizeHandle.End,
-        },
-      ];
-
-      // 绘制拉伸点
-      this.ctx.fillStyle = 'white';
-      this.ctx.strokeStyle = 'blue';
-      this.ctx.lineWidth = 1 / appState.zoom.value;
-
-      handlePositions.forEach(({ x, y }) => {
-        this.ctx.fillRect(x, y, handleSize, handleSize);
-        this.ctx.strokeRect(x, y, handleSize, handleSize);
-      });
-
-      return;
+    const { ctx } = this;
+    const z = appState.zoom.value;
+    const handleSize = 8 / z;
+    ctx.fillStyle = 'white';
+    ctx.strokeStyle = 'blue';
+    ctx.lineWidth = 1 / z;
+    for (const { x, y } of this.handlePositions(element, handleSize)) {
+      ctx.fillRect(x, y, handleSize, handleSize);
+      ctx.strokeRect(x, y, handleSize, handleSize);
     }
-
-    // 对于其他元素，绘制四个角落的拉伸点
-    const handlePositions = [
-      // 角落 - 调整位置使拉伸点的中心点在边角坐标上
-      {
-        x: -4 - handleSize / 2,
-        y: -4 - handleSize / 2,
-        cursor: 'nwse-resize',
-        handle: ResizeHandle.TopLeft,
-      },
-      {
-        x: element.width + 4 - handleSize / 2,
-        y: -4 - handleSize / 2,
-        cursor: 'nesw-resize',
-        handle: ResizeHandle.TopRight,
-      },
-      {
-        x: element.width + 4 - handleSize / 2,
-        y: element.height + 4 - handleSize / 2,
-        cursor: 'nwse-resize',
-        handle: ResizeHandle.BottomRight,
-      },
-      {
-        x: -4 - handleSize / 2,
-        y: element.height + 4 - handleSize / 2,
-        cursor: 'nesw-resize',
-        handle: ResizeHandle.BottomLeft,
-      },
-    ];
-
-    // 绘制拉伸点
-    this.ctx.fillStyle = 'white';
-    this.ctx.strokeStyle = 'blue';
-    this.ctx.lineWidth = 1 / appState.zoom.value;
-
-    handlePositions.forEach(({ x, y }) => {
-      this.ctx.fillRect(x, y, handleSize, handleSize);
-      this.ctx.strokeRect(x, y, handleSize, handleSize);
-    });
   }
 
-  // 检查点击是否在拉伸点上
+  /**
+   * Resize handle under a scene-space point.
+   *
+   * The renderer draws handles in element-local space (the context is translated to the
+   * element origin), while the hit-test must run in scene space, so the element offset
+   * is added. Endpoints therefore stay grabbable for lines and arrows.
+   */
   public getResizeHandleAtPosition(
     element: NonDeletedExcalidrawElement,
     x: number,
@@ -405,12 +506,11 @@ export class Renderer {
     zoom: number,
   ): ResizeHandle | null {
     if (!element) return null;
-
     const handleSize = 8 / zoom;
-
-    if (element.type === 'line' || element.type === 'arrow') {
-      // 对于线条和箭头，只检查两端的拉伸点
-      const handlePositions = [
+    const isLine = element.type === 'line' || element.type === 'arrow';
+    let local: { x: number; y: number; handle: ResizeHandle }[];
+    if (isLine) {
+      local = [
         {
           x: element.x - handleSize / 2,
           y: element.y - handleSize / 2,
@@ -422,182 +522,94 @@ export class Renderer {
           handle: ResizeHandle.End,
         },
       ];
-
-      for (const { x: handleX, y: handleY, handle } of handlePositions) {
-        if (
-          x >= handleX &&
-          x <= handleX + handleSize &&
-          y >= handleY &&
-          y <= handleY + handleSize
-        ) {
-          return handle;
-        }
-      }
-
-      return null;
+    } else {
+      local = [
+        {
+          x: element.x - 4 - handleSize / 2,
+          y: element.y - 4 - handleSize / 2,
+          handle: ResizeHandle.TopLeft,
+        },
+        {
+          x: element.x + element.width + 4 - handleSize / 2,
+          y: element.y - 4 - handleSize / 2,
+          handle: ResizeHandle.TopRight,
+        },
+        {
+          x: element.x + element.width + 4 - handleSize / 2,
+          y: element.y + element.height + 4 - handleSize / 2,
+          handle: ResizeHandle.BottomRight,
+        },
+        {
+          x: element.x - 4 - handleSize / 2,
+          y: element.y + element.height + 4 - handleSize / 2,
+          handle: ResizeHandle.BottomLeft,
+        },
+      ];
     }
-
-    // 对于其他元素，检查四个角落的拉伸点
-    const handlePositions = [
-      // 角落 - 调整位置使拉伸点的中心点在边角坐标上
-      {
-        x: element.x - 4 - handleSize / 2,
-        y: element.y - 4 - handleSize / 2,
-        handle: ResizeHandle.TopLeft,
-      },
-      {
-        x: element.x + element.width + 4 - handleSize / 2,
-        y: element.y - 4 - handleSize / 2,
-        handle: ResizeHandle.TopRight,
-      },
-      {
-        x: element.x + element.width + 4 - handleSize / 2,
-        y: element.y + element.height + 4 - handleSize / 2,
-        handle: ResizeHandle.BottomRight,
-      },
-      {
-        x: element.x - 4 - handleSize / 2,
-        y: element.y + element.height + 4 - handleSize / 2,
-        handle: ResizeHandle.BottomLeft,
-      },
-    ];
-
-    for (const { x: handleX, y: handleY, handle } of handlePositions) {
+    for (const h of local) {
       if (
-        x >= handleX &&
-        x <= handleX + handleSize &&
-        y >= handleY &&
-        y <= handleY + handleSize
-      ) {
-        return handle;
-      }
+        x >= h.x &&
+        x <= h.x + handleSize &&
+        y >= h.y &&
+        y <= h.y + handleSize
+      )
+        return h.handle;
     }
-
     return null;
   }
 
-  private renderFreeDrawElement(
-    context: CanvasRenderingContext2D,
-    element: ExcalidrawFreeDrawElement,
-    appState: Pick<AppState, 'zoom' | 'selectedElementIds'>,
-  ) {
+  private renderFreeDrawElement(element: ExcalidrawFreeDrawElement) {
     const { points, strokeColor, strokeWidth } = element;
-
     if (!points || points.length < 2) return;
 
-    // 保存当前上下文
-    context.save();
+    const { ctx } = this;
+    ctx.save();
+    ctx.globalAlpha = strokeAlphaForOpacity(element.opacity);
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = strokeWidth;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
 
-    // 设置元素的透明度
-    context.globalAlpha = element.opacity !== undefined ? element.opacity : 100;
-
-    // 设置绘制样式
-    context.strokeStyle = strokeColor;
-    context.lineWidth = strokeWidth;
-    context.lineCap = 'round';
-    context.lineJoin = 'round';
-
-    // 开始绘制路径
-    context.beginPath();
-    context.moveTo(points[0][0], points[0][1]);
-
-    // 使用曲线平滑连接点
+    ctx.beginPath();
+    ctx.moveTo(points[0][0], points[0][1]);
+    const last = points.length - 1;
     for (let i = 1; i < points.length; i++) {
-      // 对于少量点直接连接
-      if (points.length < 3) {
-        context.lineTo(points[i][0], points[i][1]);
+      if (last < 2) {
+        ctx.lineTo(points[i][0], points[i][1]);
+      } else if (i < last) {
+        // 使用当前点作为控制点，相邻两点中点为终点，形成平滑曲线
+        const [cx, cy] = points[i];
+        const [nx, ny] = points[i + 1];
+        ctx.quadraticCurveTo(cx, cy, (cx + nx) / 2, (cy + ny) / 2);
       } else {
-        // 对于更多点，使用二次贝塞尔曲线平滑连接
-        const currentPoint = points[i];
-
-        if (i < points.length - 1) {
-          const nextPoint = points[i + 1];
-          // 计算中点作为终点
-          const midPointX = (currentPoint[0] + nextPoint[0]) / 2;
-          const midPointY = (currentPoint[1] + nextPoint[1]) / 2;
-
-          // 使用当前点作为控制点，中点作为终点
-          context.quadraticCurveTo(
-            currentPoint[0],
-            currentPoint[1], // 控制点
-            midPointX,
-            midPointY, // 终点
-          );
-        } else {
-          // 最后一个点直接连线
-          context.lineTo(currentPoint[0], currentPoint[1]);
-        }
+        ctx.lineTo(points[i][0], points[i][1]);
       }
     }
-
-    // 描边路径
-    context.stroke();
-
-    // 如果选中了元素，绘制选中框
-    if (appState.selectedElementIds?.[element.id]) {
-      // 重置透明度，确保选择框不受透明度影响
-      context.globalAlpha = 1;
-      this.renderSelectionBorder(
-        element as NonDeletedExcalidrawElement,
-        appState,
-      );
-    }
-
-    // 恢复上下文
-    context.restore();
+    ctx.stroke();
+    ctx.restore();
+    // Selection chrome is drawn by renderElement (the original drew it twice).
   }
 
-  private renderImageElement(
-    context: CanvasRenderingContext2D,
-    element: ExcalidrawImageElement,
-  ) {
+  private renderImageElement(element: ExcalidrawImageElement) {
     const { dataURL, width, height } = element;
-
-    // 如果图片已经在缓存中，直接渲染
-    const cached = dataURL ? this.imageCache.get(dataURL) : undefined;
+    const cached = this.imageCache.get(dataURL);
     if (cached) {
-      context.drawImage(cached, 0, 0, width, height);
+      this.ctx.drawImage(cached, 0, 0, width, height);
       return;
     }
-
-    // 如果图片正在加载中，不重复加载
-    if (this.loadingImages.has(dataURL)) {
-      return;
-    }
-
-    // 标记图片为加载中
+    if (this.loadingImages.has(dataURL)) return;
     this.loadingImages.add(dataURL);
-
     const img = new Image();
-    img.src = dataURL;
-
     img.onload = () => {
-      // 将加载完成的图片加入缓存
       this.imageCache.set(dataURL, img);
-      // 从加载中集合移除
       this.loadingImages.delete(dataURL);
-      // 重新渲染画布
-      this.render(this.getCurrentElements(), this.getCurrentAppState());
+      if (this.currentAppState)
+        this.render(this.currentElements, this.currentAppState);
     };
-
     img.onerror = () => {
       console.error('图片加载失败:', dataURL);
       this.loadingImages.delete(dataURL);
     };
-  }
-
-  // 添加获取当前元素和状态的方法
-  private currentElements: readonly NonDeletedExcalidrawElement[] = [];
-  private currentAppState: AppState | RenderAppState | null = null;
-
-  private getCurrentElements() {
-    return this.currentElements;
-  }
-
-  private getCurrentAppState() {
-    if (!this.currentAppState) {
-      throw new Error('画布状态尚未初始化');
-    }
-    return this.currentAppState;
+    img.src = dataURL;
   }
 }

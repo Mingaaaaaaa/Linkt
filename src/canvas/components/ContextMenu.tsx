@@ -9,6 +9,7 @@ type CopyableElement = ExcalidrawElement & {
   _offsetY: number;
 };
 
+import { toast } from '../../ui/Toast';
 import { copySelectedToPNG, copySelectedToSVG } from '../utils/exportUtils';
 
 interface ContextMenuProps {
@@ -98,7 +99,6 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         );
 
         setCopiedElements(copyElements);
-        console.log('已复制元素:', copyElements.length);
       }
     }
     // 取消元素选中状态
@@ -240,6 +240,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
 
       // 清空选择状态
       setSelectedElementIds({});
+      toast.success('已剪切到剪贴板');
     }
     onClose();
   };

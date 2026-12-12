@@ -34,6 +34,7 @@ import { createElementFromAI } from '../src/canvas/components/ai/frame/elementFa
 import { extractJson } from '../src/canvas/components/ai/frame/aiService.ts';
 import { normalizePlan } from '../src/canvas/components/ai/frame/normalize.ts';
 import {
+  describeAIError,
   isConnectionComplete,
   missingConnectionFields,
   resolveBaseURL,
@@ -515,6 +516,80 @@ test('isConnectionComplete: 地址 / Key / 模型名缺一不可', () => {
   assert.deepEqual(missingConnectionFields({ ...ok, apiKey: '' }), ['API Key']);
   assert.equal(isConnectionComplete({ ...ok, baseURL: '  ' }), false);
   assert.deepEqual(missingConnectionFields({ ...ok, baseURL: '', model: '' }), ['API 地址', '模型名']);
+});
+
+// ---------------------------------------------------------------- 错误提示
+test('describeAIError: 把常见的上游错误翻译成人话', () => {
+  const cases: [string, RegExp][] = [
+    ['AI_APICallError: Unauthorized (401)', /Key 无效或没有权限/],
+    ['Error: 403 Forbidden', /Key 无效或没有权限/],
+    ['AI_APICallError: Model Not Found (404)', /接口地址或模型名不正确/],
+    ['Error: 429 Too Many Requests: rate limit exceeded', /频繁或额度不足/],
+    ['Error: 500 Internal Server Error', /上游服务暂时异常/],
+    ['TypeError: Failed to fetch', /无法连接该地址/],
+    ['Unknown error occurred', /调用失败：Unknown error occurred/],
+  ];
+  for (const [raw, pattern] of cases) {
+    const message = describeAIError(new Error(raw));
+    assert.match(message, pattern, `"${raw}" -> "${message}"`);
+  }
+});
+
+test('describeAIError: 空错误也有兜底文案', () => {
+  assert.match(describeAIError(null), /调用失败/);
+  assert.match(describeAIError(undefined), /调用失败/);
+});
+
+test('player: seekTo 可以前后拖动进度条（逐帧回退与前进）', async () => {
+  const clock = makeClock();
+  const host = new TestHost();
+  const player = createPlayer(clock);
+  const plan = normalizePlan({
+    summary: 's',
+    steps: [
+      { action: 'create', id: 's1', animate: false, elements: [rect({ id: 'a' })] },
+      { action: 'create', id: 's2', animate: false, elements: [rect({ id: 'b', x: 200 })] },
+      { action: 'create', id: 's3', animate: false, elements: [rect({ id: 'c', x: 400 })] },
+    ],
+  });
+  player.load(plan, host);
+  player.play();
+  await run(clock, 2000);
+  assert.equal(player.getState().status, 'completed');
+  assert.equal(host.live().length, 3);
+
+  // 逐帧回退
+  player.seekTo(2);
+  assert.equal(host.live().length, 2, '回退到第 2 帧应只剩 2 个元素');
+  player.seekTo(1);
+  assert.deepEqual(host.live().map((el) => el.id), ['a']);
+  player.seekTo(0);
+  assert.equal(host.live().length, 0, '回退到 0 应清空');
+
+  // 再向前重做
+  player.seekTo(1);
+  assert.deepEqual(host.live().map((el) => el.id), ['a']);
+  player.seekTo(3);
+  assert.equal(host.live().length, 3, '前进到底应恢复全部');
+  assert.equal(player.getState().currentIndex, 3);
+});
+
+test('player: seekTo 不会越过边界', async () => {
+  const clock = makeClock();
+  const host = new TestHost();
+  const player = createPlayer(clock);
+  const plan = normalizePlan({
+    summary: 's',
+    steps: [{ action: 'create', id: 's1', animate: false, elements: [rect({ id: 'a' })] }],
+  });
+  player.load(plan, host);
+  player.play();
+  await run(clock, 1000);
+  player.seekTo(99);
+  assert.equal(player.getState().currentIndex, 1);
+  player.seekTo(-5);
+  assert.equal(player.getState().currentIndex, 0);
+  assert.equal(host.live().length, 0);
 });
 
 // ---------------------------------------------------------------- 运行

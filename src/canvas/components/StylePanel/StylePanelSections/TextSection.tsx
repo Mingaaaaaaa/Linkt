@@ -1,4 +1,5 @@
 import type React from 'react';
+import { Select } from '../../../../ui/Select';
 
 interface TextSectionProps {
   fontSize?: number;
@@ -55,17 +56,15 @@ export const TextSection: React.FC<TextSectionProps> = ({
         <label className="style-group-label" htmlFor="style-font-family">
           字体
         </label>
-        <select
-          id="style-font-family"
+        <Select
           value={fontFamily}
-          onChange={(e) => onFontFamilyChange?.(e.target.value)}
-        >
-          {fontFamilyOptions.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+          onChange={(value) => onFontFamilyChange?.(value)}
+          options={fontFamilyOptions.map((option) => ({
+            value: option.value,
+            label: option.label,
+          }))}
+          aria-label="字体"
+        />
       </div>
 
       <div className="style-group">

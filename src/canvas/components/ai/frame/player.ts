@@ -50,6 +50,21 @@ interface StepContext {
     from?: ExcalidrawElement;
     to?: Partial<ExcalidrawElement>;
     createdIds?: string[];
+    /** 本步骤创建的元素快照，供 redo 重新创建 */
+    createdElements?: ExcalidrawElement[];
+  };
+}
+
+/** 重做某个已执行步骤所需的数据 */
+interface RedoContext {
+  step: AIStep;
+  /** 本步骤创建的元素快照 */
+  createdElements: ExcalidrawElement[];
+  target?: {
+    id: string;
+    action: AIStep['action'];
+    from: ExcalidrawElement;
+    to?: Partial<ExcalidrawElement>;
   };
 }
 
@@ -97,8 +112,15 @@ export class AIPlanPlayer {
     pen: null,
   };
 
-  /** 每个已执行步骤的撤销函数 */
-  private executed: { step: AIStep; undo: () => void }[] = [];
+  /**
+   * 已执行的步骤记录。每步同时保存 undo / redo，
+   * 因此进度条可以前后拖动（回退到任意帧再往前播放）。
+   */
+  private executed: {
+    step: AIStep;
+    undo: () => void;
+    redo: () => void;
+  }[] = [];
   /** 本次会话中由 create 步骤创建的所有元素 id */
   private sessionCreated = new Set<string>();
   /** 正在播放但尚未完成的步骤 */
@@ -166,6 +188,7 @@ export class AIPlanPlayer {
     this.plan = plan;
     this.host = host;
     this.executed = [];
+    this.undoneStack = [];
     this.sessionCreated = new Set();
     this.emit({
       status: 'idle',
@@ -278,6 +301,7 @@ export class AIPlanPlayer {
   commit() {
     this.abortCurrent();
     this.executed = [];
+    this.undoneStack = [];
     this.sessionCreated.clear();
     this.host?.setFocus?.(null);
   }
@@ -330,6 +354,91 @@ export class AIPlanPlayer {
   }
 
   /** 撤销单个步骤的所有副作用（幂等） */
+  /** 重新执行一个已撤销的步骤（用于进度条向前拖） */
+  private redoContext(ctx: RedoContext) {
+    const host = this.host;
+    if (!host) return;
+
+    // 重新创建该步骤创建的元素
+    for (const element of ctx.createdElements) {
+      const existing = host.getElement(element.id);
+      if (existing?.isDeleted) {
+        host.updateElement(element.id, { isDeleted: false });
+        host.broadcast?.({
+          type: 'update',
+          id: element.id,
+          updates: { isDeleted: false },
+        });
+      } else if (!existing) {
+        host.addElement({ ...element });
+        host.broadcast?.({ type: 'add', element });
+      }
+    }
+
+    if (ctx.target) {
+      const { id, action } = ctx.target;
+      const current = host.getElement(id);
+      if (!current) return;
+      const patch: Partial<ExcalidrawElement> =
+        action === 'delete' ? { isDeleted: true } : (ctx.target.to ?? {});
+      if (Object.keys(patch).length === 0) return;
+      host.updateElement(id, patch);
+      host.broadcast?.({ type: 'update', id, updates: patch });
+    }
+  }
+
+  /** 被 seek 回退掉的步骤，按回退顺序保存以便 redo */
+  private undoneStack: {
+    step: AIStep;
+    undo: () => void;
+    redo: () => void;
+  }[] = [];
+
+  /**
+   * 跳到指定步骤帧。
+   * - 向后（回退）：逆序 undo 多出来的步骤
+   * - 向前：顺序 redo 已撤销的步骤
+   * 拖动进度条时直接调用，不会重播动画。
+   */
+  seekTo(index: number) {
+    if (!this.plan) return;
+    const total = this.plan.steps.length;
+    const targetIndex = Math.max(0, Math.min(total, Math.round(index)));
+
+    // 中止当前未完成的帧与定时器，避免它们继续改动画布
+    this.abortCurrent();
+    for (const timer of this.pendingTimers) clearTimeout(timer);
+    this.pendingTimers.clear();
+
+    const current = this.executed.length;
+
+    if (targetIndex < current) {
+      // 回退：逆序撤销，并把被撤销的步骤压入 undone 栈（后进先出）
+      for (let i = current - 1; i >= targetIndex; i--) {
+        const entry = this.executed[i];
+        entry.undo();
+        this.undoneStack.push(entry);
+      }
+      this.executed.length = targetIndex;
+    } else if (targetIndex > current) {
+      // 前进：从 undone 栈顶依次重做
+      for (let i = current; i < targetIndex; i++) {
+        const entry = this.undoneStack.pop();
+        if (!entry) break;
+        entry.redo();
+        this.executed.push(entry);
+      }
+    }
+
+    this.emit({
+      currentIndex: this.executed.length,
+      activeIndex: -1,
+      progress: 1,
+      pen: null,
+      status: this.state.status === 'playing' ? 'paused' : this.state.status,
+    });
+  }
+
   private undoContext(ctx: StepContext) {
     const host = this.host;
     if (!host) return;
@@ -422,6 +531,7 @@ export class AIPlanPlayer {
       const broadcasts: BroadcastOp[] = [];
 
       const animatable: DrawTrack[] = [];
+      const createdElements: ExcalidrawElement[] = [];
       for (const template of templates) {
         const element = createElementFromAI(
           template as unknown as Record<string, unknown>,
@@ -430,6 +540,7 @@ export class AIPlanPlayer {
         );
         host.addElement(element);
         createdIds.push(element.id);
+        createdElements.push({ ...element });
         broadcasts.push({ type: 'add', element });
         if (step.animate !== false && element.type !== 'image') {
           const paths = getElementDrawPaths(element);
@@ -439,7 +550,7 @@ export class AIPlanPlayer {
 
       ctx.tracks = animatable;
       for (const id of createdIds) this.sessionCreated.add(id);
-      ctx.payload = { createdIds };
+      ctx.payload = { createdIds, createdElements };
       this.pending = { step, ctx };
       this.emit({
         status: 'playing',
@@ -763,8 +874,26 @@ export class AIPlanPlayer {
     // 收尾：确保动画中的元素全部显示
     for (const track of ctx.tracks) this.revealTrack(track);
 
+    // 记录可逆操作：redo 需要用到执行前后的快照
+    const redoCtx: RedoContext = {
+      step,
+      createdElements: ctx.payload?.createdElements ?? [],
+      target:
+        ctx.payload?.targetId && ctx.payload.from
+          ? {
+              id: ctx.payload.targetId,
+              action: step.action,
+              from: ctx.payload.from,
+              to: ctx.payload.to,
+            }
+          : undefined,
+    };
     const historyCtx = ctx;
-    this.executed.push({ step, undo: () => this.undoContext(historyCtx) });
+    this.executed.push({
+      step,
+      undo: () => this.undoContext(historyCtx),
+      redo: () => this.redoContext(redoCtx),
+    });
 
     const nextIndex = this.state.currentIndex + 1;
     this.emit({

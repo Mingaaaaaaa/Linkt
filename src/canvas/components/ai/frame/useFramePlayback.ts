@@ -201,6 +201,18 @@ export const useFramePlayback = ({
     player.next();
   }, [openBatch, getPlayer]);
 
+  /** 拖动进度条：跳到指定帧（可直接前后调整） */
+  const seek = useCallback(
+    (index: number) => {
+      const player = getPlayer();
+      if (player.getState().status === 'completed') {
+        // 播放完成后仍允许回退查看
+      }
+      player.seekTo(index);
+    },
+    [getPlayer],
+  );
+
   const setSpeed = useCallback(
     (speed: number) => getPlayer().setSpeed(speed),
     [getPlayer],
@@ -263,6 +275,7 @@ export const useFramePlayback = ({
     play,
     pause,
     next,
+    seek,
     setSpeed,
     cancel,
     rollback,

@@ -8,15 +8,11 @@ import { useCanvasStore } from '../../store';
 import { SparklesIcon } from '../../ui/icons';
 import { Modal } from '../../ui/Modal';
 import {
-  type AIConnection,
-  type ApiProtocol,
-  BASE_URL_PRESETS,
   createModelFromConnection,
+  describeAIError,
   getConnection,
   isConnectionComplete,
-  missingConnectionFields,
-  PROTOCOL_LABELS,
-  setConnection as saveConnectionToStorage,
+  testConnection,
 } from './ai';
 import { createElementFromAI } from './ai/frame/elementFactory';
 import { getGenerateText } from './ai/generate';
@@ -35,6 +31,8 @@ interface AIDialogProps {
   onStartFrameByFrame?: (prompt: string) => void;
   /** 最近一次逐帧绘制出错信息 */
   frameError?: string | null;
+  /** 打开全局「模型设置」 */
+  onOpenModelSettings?: () => void;
 }
 
 // 动态 AI 服务调用
@@ -82,6 +80,7 @@ export const AIDialog: React.FC<AIDialogProps> = ({
   collaborationSession,
   onStartFrameByFrame,
   frameError,
+  onOpenModelSettings,
 }) => {
   const [prompt, setPrompt] = useState('');
   // 生成模式：一次性插入 / 逐帧绘制
@@ -104,75 +103,52 @@ export const AIDialog: React.FC<AIDialogProps> = ({
     elements: AIDrawElement[];
   } | null>(null);
 
-  // 草稿配置：关闭对话框时不保存，点“保存配置”才落盘
-  const [connection, setConnection] = useState<AIConnection>(() =>
-    getConnection(),
-  );
-  const [showConnection, setShowConnection] = useState(false);
-  const [savedNotice, setSavedNotice] = useState(false);
-
   const addElement = useCanvasStore((state) => state.addElement);
   const setSelectedElementIds = useCanvasStore(
     (state) => state.setSelectedElementIds,
   );
   const elements = useCanvasStore((state) => state.elements);
 
-  const connectionReady = isConnectionComplete(connection);
-  // 提交前拦截未完成的配置，给出明确提示
-  const canSubmit = !isLoading && prompt.trim().length > 0 && connectionReady;
-
-  // 打开对话框时从存储同步一次
+  // 模型配置是全局设置项，这里只读取状态，配置入口放在标题栏
+  const [configured, setConfigured] = useState(() =>
+    isConnectionComplete(getConnection()),
+  );
   useEffect(() => {
-    if (!open) return;
-    const stored = getConnection();
-    setConnection(stored);
-    // 缺少任一必填项时直接展开配置区
-    setShowConnection(!isConnectionComplete(stored));
-    setSavedNotice(false);
-    setError(null);
+    if (open) setConfigured(isConnectionComplete(getConnection()));
   }, [open]);
 
-  const patchConnection = (patch: Partial<AIConnection>) => {
-    setConnection((prev) => ({ ...prev, ...patch }));
-    setSavedNotice(false);
-  };
+  // 未配置模型时，提交前先引导去配置
+  const [needsSetup, setNeedsSetup] = useState(false);
 
-  const handleSaveConnection = () => {
-    const normalized: AIConnection = {
-      ...connection,
-      baseURL: connection.baseURL.trim(),
-    };
-    setConnection(normalized);
-    saveConnectionToStorage(normalized);
-    if (isConnectionComplete(normalized)) {
-      setSavedNotice(true);
-      setShowConnection(false);
-      setError(null);
-    } else {
-      setSavedNotice(false);
-      setError(`还缺少：${missingConnectionFields(normalized).join('、')}`);
-    }
-  };
-
-  const applyPreset = (preset: (typeof BASE_URL_PRESETS)[number]) => {
-    const protocol: ApiProtocol =
-      preset.label === 'Anthropic' ? 'anthropic' : 'openai';
-    patchConnection({
-      baseURL: preset.baseURL,
-      model: preset.model,
-      protocol,
-    });
-  };
+  const canSubmit = !isLoading && prompt.trim().length > 0;
 
   const handleSubmit = async () => {
     if (!prompt.trim()) return;
 
-    // 逐帧模式：把请求交给画布上的播放器，关闭对话框让用户看到绘制过程
+    // 没有可用的模型配置：不关对话框，直接引导去设置
+    if (!configured || !onOpenModelSettings) {
+      setNeedsSetup(true);
+      onOpenModelSettings?.();
+      return;
+    }
+    setNeedsSetup(false);
+
+    const text = prompt.trim();
+
     if (mode === 'frame' && onStartFrameByFrame) {
-      const text = prompt.trim();
+      // 先验证配置能否真正调通，失败时留在对话框里显示原因
+      setIsLoading(true);
+      setError(null);
+      const check = await testConnection(getConnection());
+      if (!check.ok) {
+        setIsLoading(false);
+        setError(check.message);
+        return;
+      }
+      // 校验通过后再把请求交给画布上的播放器
       setPrompt('');
       setResponse(null);
-      setError(null);
+      setIsLoading(false);
       onClose();
       onStartFrameByFrame(text);
       return;
@@ -183,13 +159,11 @@ export const AIDialog: React.FC<AIDialogProps> = ({
     setResponse(null);
 
     try {
-      const result = await aiService(prompt);
+      const result = await aiService(text);
       setResponse(result);
     } catch (err) {
       console.error('处理 AI 响应时出错:', err);
-      setError(
-        err instanceof Error ? err.message : 'AI 服务暂时不可用，请稍后再试',
-      );
+      setError(describeAIError(err));
     } finally {
       setIsLoading(false);
     }
@@ -419,8 +393,8 @@ export const AIDialog: React.FC<AIDialogProps> = ({
             onClick={handleSubmit}
             disabled={!canSubmit}
             title={
-              !connectionReady
-                ? '请先完成模型接口配置'
+              !configured
+                ? '请先完成模型设置'
                 : !prompt.trim()
                   ? '请输入需求'
                   : undefined
@@ -463,127 +437,46 @@ export const AIDialog: React.FC<AIDialogProps> = ({
           </span>
         </div>
 
-        <div className="lk-ai-settings">
-          {connectionReady && !showConnection ? (
-            <div className="lk-conn-summary">
-              <div className="lk-conn-main">
-                <span className="lk-key-state is-saved">已配置</span>
-                <span className="lk-conn-model">{connection.model}</span>
+        {/* 模型状态：正常时只显示一行当前模型，未配置时给出引导 */}
+        <div className={`lk-ai-model-bar ${configured ? '' : 'is-missing'}`}>
+          {configured ? (
+            <>
+              <span className="lk-ai-model-name">
+                <span className="lk-ai-model-dot" aria-hidden="true" />
+                {getConnection().model}
                 <span className="lk-chip">
-                  {PROTOCOL_LABELS[connection.protocol]}
+                  {getConnection().protocol === 'anthropic'
+                    ? 'Anthropic'
+                    : 'OpenAI 兼容'}
                 </span>
-              </div>
-              <div className="lk-conn-url">{connection.baseURL}</div>
-              <div className="lk-conn-actions">
-                <button
-                  type="button"
-                  className="lk-btn lk-btn-ghost lk-btn-sm"
-                  onClick={() => setShowConnection(true)}
-                >
-                  修改配置
-                </button>
-              </div>
-            </div>
+              </span>
+              <button
+                type="button"
+                className="lk-btn lk-btn-ghost lk-btn-sm"
+                onClick={onOpenModelSettings}
+              >
+                设置
+              </button>
+            </>
           ) : (
             <>
-              <div className="lk-conn-head">
-                <span className="lk-label" style={{ margin: 0 }}>
-                  模型接口配置
-                </span>
-                <span className="lk-hint">
-                  只需 API 地址 + Key + 模型名，任何兼容接口都能用
-                </span>
-              </div>
-
-              <label className="lk-field lk-field-grow">
-                <span className="lk-label">API 地址</span>
-                <input
-                  className="lk-input"
-                  type="url"
-                  value={connection.baseURL}
-                  onChange={(e) => patchConnection({ baseURL: e.target.value })}
-                  placeholder="https://api.example.com/v1"
-                  spellCheck={false}
-                  autoComplete="off"
-                />
-              </label>
-
-              <div className="lk-presets">
-                {BASE_URL_PRESETS.map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    className="lk-preset"
-                    onClick={() => applyPreset(preset)}
-                    title={`${preset.baseURL} · ${preset.model}`}
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-
-              <label className="lk-field lk-field-grow">
-                <span className="lk-label">API Key</span>
-                <input
-                  className="lk-input"
-                  type="password"
-                  value={connection.apiKey}
-                  onChange={(e) => patchConnection({ apiKey: e.target.value })}
-                  placeholder="sk-..."
-                  autoComplete="off"
-                />
-              </label>
-
-              <label className="lk-field">
-                <span className="lk-label">接口格式</span>
-                <select
-                  className="lk-select"
-                  value={connection.protocol}
-                  onChange={(e) =>
-                    patchConnection({ protocol: e.target.value as ApiProtocol })
-                  }
-                >
-                  <option value="openai">
-                    OpenAI 兼容（/chat/completions）
-                  </option>
-                  <option value="anthropic">Anthropic（/v1/messages）</option>
-                </select>
-              </label>
-
-              <label className="lk-field">
-                <span className="lk-label">模型名</span>
-                <input
-                  className="lk-input"
-                  type="text"
-                  value={connection.model}
-                  onChange={(e) => patchConnection({ model: e.target.value })}
-                  placeholder="deepseek-chat / gpt-4o-mini / claude-sonnet-4-…"
-                  spellCheck={false}
-                  autoComplete="off"
-                />
-              </label>
-
-              <div className="lk-conn-footer">
-                <span className="lk-hint">
-                  仅保存在本机浏览器；地址填服务根路径即可（如 .../v1）
-                </span>
-                <button
-                  type="button"
-                  className="lk-btn lk-btn-primary lk-btn-sm"
-                  onClick={handleSaveConnection}
-                >
-                  保存配置
-                </button>
-              </div>
+              <span className="lk-ai-model-missing">尚未配置模型</span>
+              <button
+                type="button"
+                className="lk-btn lk-btn-primary lk-btn-sm"
+                onClick={onOpenModelSettings}
+              >
+                去配置
+              </button>
             </>
           )}
-
-          {savedNotice ? (
-            <div className="lk-alert lk-alert-success">
-              配置已保存，可以直接开始绘制
-            </div>
-          ) : null}
         </div>
+
+        {needsSetup && !configured ? (
+          <div className="lk-alert lk-alert-danger">
+            请先完成模型配置，再开始绘制
+          </div>
+        ) : null}
 
         {isLoading && (
           <div className="lk-ai-loading">

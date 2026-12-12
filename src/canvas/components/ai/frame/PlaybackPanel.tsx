@@ -1,5 +1,6 @@
 import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Select } from '../../../../ui/Select';
 import type { AIDrawPlan, PlaybackState } from './types';
 import './frame.css';
 
@@ -11,6 +12,8 @@ interface PlaybackPanelProps {
   onPause: () => void;
   onNext: () => void;
   onSpeedChange: (speed: number) => void;
+  /** 拖动进度条跳到指定步骤 */
+  onSeek: (index: number) => void;
   onCancel: () => void;
   onRollback: () => void;
   onCommit: () => void;
@@ -45,6 +48,7 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
   onPause,
   onNext,
   onSpeedChange,
+  onSeek,
   onCancel,
   onRollback,
   onCommit,
@@ -132,6 +136,18 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
           ) : (
             <>
               <div>
+                <input
+                  type="range"
+                  className="aif-scrubber"
+                  min={0}
+                  max={total}
+                  step={1}
+                  value={state.currentIndex}
+                  onChange={(e) => onSeek(Number(e.target.value))}
+                  aria-label="拖动以回退或前进到任意步骤"
+                  title="拖动可回退到任意一帧"
+                  style={{ ['--aif-fill' as string]: `${percent}%` }}
+                />
                 <div className="aif-progress">
                   <progress
                     className="aif-progress-native"
@@ -207,19 +223,17 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
                   下一步 ›
                 </button>
 
-                <select
-                  className="aif-speed"
-                  value={state.speed}
-                  onChange={(e) => onSpeedChange(Number(e.target.value))}
-                  title="播放速度"
-                  aria-label="播放速度"
-                >
-                  {SPEEDS.map((s) => (
-                    <option key={s} value={s}>
-                      {s}x
-                    </option>
-                  ))}
-                </select>
+                <div className="aif-speed-wrap">
+                  <Select
+                    value={String(state.speed)}
+                    onChange={(value) => onSpeedChange(Number(value))}
+                    options={SPEEDS.map((speed) => ({
+                      value: String(speed),
+                      label: `${speed}x`,
+                    }))}
+                    aria-label="播放速度"
+                  />
+                </div>
 
                 <span className="aif-spacer" />
 

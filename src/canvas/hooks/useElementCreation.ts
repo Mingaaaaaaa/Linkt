@@ -78,14 +78,22 @@ export const useElementCreation = (
   const handleElementCreationResize = (
     sceneCoords: PointerCoords,
     currentCreatingElement: CreatingElement,
+    constrain = false,
   ) => {
     if (!currentCreatingElement) return;
 
     const { startX, startY, elementId } = currentCreatingElement;
 
     // 计算新的宽度和高度
-    const width = sceneCoords.x - startX;
-    const height = sceneCoords.y - startY;
+    let width = sceneCoords.x - startX;
+    let height = sceneCoords.y - startY;
+
+    // 按住 Shift：等比约束（正方形/正圆/45° 线）
+    if (constrain) {
+      const size = Math.max(Math.abs(width), Math.abs(height));
+      width = Math.sign(width || 1) * size;
+      height = Math.sign(height || 1) * size;
+    }
 
     // 确定元素的新位置和尺寸
     let newX = startX;

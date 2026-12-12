@@ -164,3 +164,28 @@
   color: var(--lk-text);
   box-shadow: var(--lk-shadow-sm);
 }
+
+/* 主菜单内的下拉选择器 */
+.lk-menu-select {
+  width: 132px;
+  flex: none;
+}
+
+.lk-menu-select .lk-select2-trigger {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.lk-menu-select .lk-select2-option {
+  font-size: 12px;
+}
+
+.lk-menu-select .lk-select2-option-label {
+  font-family: var(--lk-font);
+  font-size: 12px;
+}
+
+.lk-menu-select .lk-select2-popup {
+  min-width: 160px;
+}

@@ -31,6 +31,10 @@ interface ToolbarProps {
   onOpenAIDialog?: () => void;
   /** 主菜单按钮锚点（供画布层渲染菜单） */
   menuAnchor?: (el: HTMLElement | null) => void;
+  /** 打开全局模型设置 */
+  onOpenModelSettings?: () => void;
+  /** 画板切换器（由画布层注入，避免工具栏依赖多画板状态） */
+  boardSwitcher?: React.ReactNode;
 }
 
 interface ToolDef {
@@ -73,6 +77,8 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   collaborationSession,
   onOpenAIDialog,
   menuAnchor,
+  onOpenModelSettings,
+  boardSwitcher,
 }) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
@@ -159,6 +165,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         onToggleGrid={() => setShowGrid(!showGrid)}
         viewBackgroundColor={viewBackgroundColor}
         onChangeBackgroundColor={setViewBackgroundColor}
+        onOpenModelSettings={onOpenModelSettings}
       />
 
       <div className="lk-toolbar lk-toolbar-left">
@@ -178,6 +185,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
           <span className="lk-toolbar-divider" />
           <UndoRedoButtons />
         </div>
+        {boardSwitcher}
       </div>
 
       <div className="lk-toolbar lk-toolbar-center">

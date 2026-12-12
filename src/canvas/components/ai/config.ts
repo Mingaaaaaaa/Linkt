@@ -220,3 +220,141 @@ export const createModelFromConnection = (
 /** 当前已保存配置对应的模型；未配置时返回 null */
 export const getCurrentModel = (): LanguageModel | null =>
   createModelFromConnection(getConnection());
+
+/** 用于测试连接时使用的最小提示词 */
+export const PING_PROMPT = '回复一个字：好';
+
+/**
+ * 把底层 SDK / 网络错误翻译成用户能看懂的一句话。
+ * 常见情况：
+ * - 401/403：Key 无效或没有权限
+ * - 404：地址写错，或该地址下没有这个模型
+ * - 429：额度/限流
+ * - 5xx：上游服务异常
+ * - 网络错误：CORS 被拦截或地址不可达
+ */
+export const describeAIError = (error: unknown): string => {
+  const raw = error instanceof Error ? error.message : String(error ?? '');
+  const lower = raw.toLowerCase();
+
+  const statusMatch = raw.match(/\b(4\d\d|5\d\d)\b/);
+  const status = statusMatch ? Number(statusMatch[1]) : undefined;
+
+  if (
+    status === 401 ||
+    status === 403 ||
+    /unauthorized|invalid.?api.?key|authentication/.test(lower)
+  ) {
+    return 'API Key 无效或没有权限，请检查 Key 是否正确、是否属于该服务';
+  }
+  if (status === 404 || /not.?found|model.?(not|does not).?exist/.test(lower)) {
+    return '接口地址或模型名不正确：请确认地址以 /v1 结尾，且模型名与服务提供的一致';
+  }
+  if (status === 429 || /rate.?limit|quota|insufficient/.test(lower)) {
+    return '请求过于频繁或额度不足，请稍后再试或检查账户余额';
+  }
+  if (status && status >= 500) {
+    return '上游服务暂时异常，请稍后重试';
+  }
+  if (
+    /failed to fetch|networkerror|network error|cors|load failed/.test(lower)
+  ) {
+    return '无法连接该地址：可能是地址不可达，或服务端未允许浏览器跨域访问（CORS）';
+  }
+  if (/abort|cancel/.test(lower)) {
+    return '请求已取消';
+  }
+
+  // 兜底：保留原始信息但限制长度，便于排查
+  const trimmed = raw.trim();
+  return trimmed
+    ? `调用失败：${trimmed.slice(0, 200)}`
+    : '调用失败，请检查模型配置';
+};
+
+/** 测试一组（可能尚未保存的）配置是否能正常调用模型 */
+export const testConnection = async (
+  connection: AIConnection,
+): Promise<{ ok: true } | { ok: false; message: string }> => {
+  const model = createModelFromConnection(connection);
+  if (!model) {
+    return { ok: false, message: '请先填写完整的 API 地址、Key 和模型名' };
+  }
+  try {
+    const { generateText } = await import('ai');
+    await generateText({ model, prompt: PING_PROMPT, maxOutputTokens: 16 });
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, message: describeAIError(error) };
+  }
+};
+
+/** 列出可用模型的结果 */
+export type ListModelsResult =
+  | { ok: true; models: string[] }
+  | { ok: false; message: string; unsupported?: boolean };
+
+/**
+ * 从服务端拉取可用模型列表。
+ * OpenAI 兼容接口与 Anthropic 都提供 GET /models，返回结构分别是
+ * { data: [{ id }] } 与 { data: [{ id }] }，这里统一处理。
+ */
+export const listModels = async (
+  connection: Pick<AIConnection, 'protocol' | 'baseURL' | 'apiKey'>,
+): Promise<ListModelsResult> => {
+  if (!connection.baseURL.trim() || !connection.apiKey.trim()) {
+    return { ok: false, message: '请先填写 API 地址和 API Key' };
+  }
+
+  // Anthropic 的 SDK 会请求 /v1/messages，所以 baseURL 去掉了 /v1；列模型时需要补回来
+  const root = resolveBaseURL(connection.protocol, connection.baseURL);
+  const url = `${root.replace(/\/v1$/, '')}/v1/models`;
+  const headers: Record<string, string> =
+    connection.protocol === 'anthropic'
+      ? {
+          'x-api-key': connection.apiKey.trim(),
+          'anthropic-version': '2023-06-01',
+          // 浏览器直接调用 Anthropic 需要允许跨域
+          'anthropic-dangerous-direct-browser-access': 'true',
+        }
+      : { Authorization: `Bearer ${connection.apiKey.trim()}` };
+
+  try {
+    const response = await fetch(url, { headers, method: 'GET' });
+    if (!response.ok) {
+      return {
+        ok: false,
+        message: describeAIError(
+          new Error(`${response.status} ${response.statusText}`),
+        ),
+      };
+    }
+    const payload = (await response.json()) as {
+      data?: Array<{ id?: string }>;
+      models?: Array<{ id?: string; name?: string }>;
+    };
+    const entries = Array.isArray(payload.data)
+      ? payload.data
+      : Array.isArray(payload.models)
+        ? payload.models
+        : [];
+    const models = [
+      ...new Set(
+        entries.map((item) => item.id).filter((id): id is string => !!id),
+      ),
+    ].sort();
+    if (models.length === 0) {
+      return {
+        ok: false,
+        message: '该服务没有返回可用的模型列表，请手动填写模型名',
+      };
+    }
+    return { ok: true, models };
+  } catch (error) {
+    return {
+      ok: false,
+      message: describeAIError(error),
+      unsupported: true,
+    };
+  }
+};

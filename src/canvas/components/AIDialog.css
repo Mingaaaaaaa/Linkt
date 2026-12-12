@@ -239,35 +239,6 @@
   margin-bottom: 2px;
 }
 
-/* 预置服务商快捷填充 */
-.lk-presets {
-  display: flex;
-  grid-column: 1 / -1;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: -4px;
-}
-
-.lk-preset {
-  padding: 3px 10px;
-  border: 1px solid var(--lk-border);
-  border-radius: var(--lk-radius-pill);
-  background: var(--lk-surface);
-  color: var(--lk-text-secondary);
-  font-size: 12px;
-  cursor: pointer;
-  transition:
-    background-color var(--lk-duration) var(--lk-ease),
-    border-color var(--lk-duration) var(--lk-ease),
-    color var(--lk-duration) var(--lk-ease);
-}
-
-.lk-preset:hover {
-  border-color: var(--lk-accent);
-  background: var(--lk-accent-soft);
-  color: var(--lk-accent);
-}
-
 .lk-conn-footer {
   display: flex;
   grid-column: 1 / -1;
@@ -325,4 +296,48 @@
 .lk-conn-actions {
   grid-row: 1 / span 2;
   grid-column: 2 / 3;
+}
+
+/* 模型状态条：只显示当前模型 + 设置入口 */
+.lk-ai-model-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-sm);
+  background: var(--lk-surface-muted);
+}
+
+.lk-ai-model-bar.is-missing {
+  border-color: color-mix(in srgb, var(--lk-warning) 35%, transparent);
+  background: var(--lk-warning-soft);
+}
+
+.lk-ai-model-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--lk-text);
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lk-ai-model-name > .lk-ai-model-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--lk-success);
+}
+
+.lk-ai-model-missing {
+  color: var(--lk-warning);
+  font-size: 13px;
+  font-weight: 500;
 }

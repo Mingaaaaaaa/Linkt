@@ -580,3 +580,124 @@ textarea {
     transform: translateX(0);
   }
 }
+
+/* ------------------------------------------------------------------ 服务商快捷填充 */
+
+.lk-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lk-preset {
+  padding: 3px 10px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-pill);
+  background: var(--lk-surface);
+  color: var(--lk-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background-color var(--lk-duration) var(--lk-ease),
+    border-color var(--lk-duration) var(--lk-ease),
+    color var(--lk-duration) var(--lk-ease);
+}
+
+.lk-preset:hover {
+  border-color: var(--lk-accent);
+  background: var(--lk-accent-soft);
+  color: var(--lk-accent);
+}
+
+/* ------------------------------------------------------------------ 移动端适配 */
+
+@media (max-width: 768px) {
+  /* 工具栏：左右贴边，中央工具条横向可滚动 */
+  .lk-toolbar {
+    top: 10px;
+  }
+
+  .lk-toolbar-left {
+    left: 10px;
+  }
+
+  .lk-toolbar-right {
+    right: 10px;
+  }
+
+  .lk-toolbar-center {
+    top: auto;
+    bottom: 76px;
+    left: 50%;
+    width: calc(100vw - 20px);
+    transform: translateX(-50%);
+  }
+
+  .lk-toolbar-center .lk-toolbar-pill {
+    width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .lk-toolbar-center .lk-toolbar-pill::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* 工具按钮加大触控目标 */
+  .lk-icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .lk-select2-trigger,
+  .lk-input,
+  .lk-btn {
+    min-height: 40px;
+  }
+
+  /* 弹窗占满宽度（width 由内联样式设置，需要覆盖） */
+  .lk-modal {
+    /* biome-ignore lint/complexity/noImportantStyles: 覆盖内联 width */
+    width: 100% !important;
+    max-height: 92vh;
+  }
+
+  .lk-overlay {
+    padding: 10px;
+    align-items: flex-end;
+  }
+
+  .lk-modal-header {
+    padding: 14px 16px;
+  }
+
+  .lk-modal-body {
+    padding: 16px;
+  }
+
+  .lk-modal-footer {
+    padding: 12px 16px;
+  }
+
+  /* 样式面板贴底显示（位置由内联样式设置） */
+  .style-panel {
+    /* biome-ignore lint/complexity/noImportantStyles: 覆盖内联 left */
+    left: 10px !important;
+    /* biome-ignore lint/complexity/noImportantStyles: 覆盖内联 top */
+    top: auto !important;
+    bottom: 138px;
+    width: calc(100vw - 20px);
+    max-height: 42vh;
+  }
+
+  /* AI 面板占满宽度 */
+  .aif-panel {
+    width: calc(100vw - 20px);
+    bottom: 138px;
+  }
+
+  .lk-save-status-wrap {
+    display: none;
+  }
+}

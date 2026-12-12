@@ -111,33 +111,19 @@ export const useKeyboardShortcuts = ({
       // 复制功能 (Ctrl+C / Command+C)
       if ((e.ctrlKey || e.metaKey) && e.key === 'c') {
         e.preventDefault();
-        if (Object.keys(selectedElementIds).length > 0 && getElements) {
-          const elements = getElements();
-          const selectedElements = elements.filter(
-            (element) => selectedElementIds[element.id],
-          );
+        copySelection();
+        return;
+      }
 
-          if (selectedElements.length > 0) {
-            // 深拷贝选中的元素
-            const elementsToCopy: ExcalidrawElement[] = JSON.parse(
-              JSON.stringify(selectedElements),
-            );
-
-            // 计算选中元素的边界框
-            const minX = Math.min(...selectedElements.map((el) => el.x));
-            const minY = Math.min(...selectedElements.map((el) => el.y));
-
-            // 存储相对位置信息的副本
-            setCopiedElements(
-              elementsToCopy.map((el) => ({
-                ...el,
-                // 记录相对于边界框左上角的偏移量
-                _offsetX: el.x - minX,
-                _offsetY: el.y - minY,
-              })),
-            );
-          }
+      // 剪切功能 (Ctrl+X / Command+X)：复制后删除
+      if ((e.ctrlKey || e.metaKey) && e.key === 'x') {
+        e.preventDefault();
+        if (Object.keys(selectedElementIds).length === 0) return;
+        copySelection();
+        for (const elementId of Object.keys(selectedElementIds)) {
+          deleteElement(elementId);
         }
+        setSelectedElementIds({});
         return;
       }
 
@@ -332,6 +318,27 @@ export const useKeyboardShortcuts = ({
           setCurrentTool('selection');
         }
       }
+    };
+
+    // 复制选中元素的辅助函数（供复制与剪切共用）
+    const copySelection = () => {
+      if (Object.keys(selectedElementIds).length === 0 || !getElements) return;
+      const elements = getElements();
+      const selectedElements = elements.filter(
+        (element) => selectedElementIds[element.id],
+      );
+      if (selectedElements.length === 0) return;
+
+      // 深拷贝选中的元素，并记录相对位置
+      const minX = Math.min(...selectedElements.map((el) => el.x));
+      const minY = Math.min(...selectedElements.map((el) => el.y));
+      setCopiedElements(
+        selectedElements.map((el) => ({
+          ...(JSON.parse(JSON.stringify(el)) as ExcalidrawElement),
+          _offsetX: el.x - minX,
+          _offsetY: el.y - minY,
+        })),
+      );
     };
 
     // 粘贴元素的辅助函数
