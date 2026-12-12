@@ -56,14 +56,16 @@ export interface CloudWhisperConfig {
 
 /** 本地 whisper.cpp 参数（架构预留） */
 export interface LocalWhisperConfig {
-  /** 模型标识（将来对应不同的 .bin 模型文件） */
+  /** 模型标识，例如 Xenova/whisper-tiny（多语言蒸馏版） */
   modelId: string;
-  /** 模型主文件地址；留空则使用内置默认地址 @todo */
+  /** 留空表示使用模型标识对应的官方仓库 */
   modelURL: string;
   /** 模型缓存状态（仅用于展示「首次使用需下载」） */
   modelReady: boolean;
   /** 用户是否已同意下载模型 */
   downloadAccepted: boolean;
+  /** 识别语言；留空默认按中文识别 */
+  language?: string;
 }
 
 /* ---------------------------------------------------------------- 引擎可用性 */

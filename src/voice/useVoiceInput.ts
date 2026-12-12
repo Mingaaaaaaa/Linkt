@@ -108,11 +108,12 @@ export interface UseVoiceInputResult extends VoiceInputState {
 const TICK_MS = 200;
 
 /**
- * 某些环境（如缺少 AudioWorklet 的 MediaRecorder 实现）在停止录音时
- * 拿不到已录数据，超时自动停止就会丢音频（whisper.cpp WASM 的已知问题）。
- * 因此：检测到 navigator.mediaDevices 存在（支持权限 API，可主动到点停止）
- * 时使用用户配置的上限；否则最长回退到 5 分钟，并尽量靠用户手动停止。
- * @todo 改为 start(500) 分段录音 + AudioContext 合并，彻底解决
+ * 计算实际生效的录音时长上限。
+ *
+ * 某些环境（如缺少 AudioWorklet 的 MediaRecorder 实现）在停止录音时拿不到
+ * 已录数据。录音引擎已用 `recorder.start(250)` 分段产出，超时停止不会丢失
+ * 已收到的分片；这里再按「是否支持权限 API」做一层保守回退，避免长时间
+ * 无人值守的录音占满内存。
  */
 const resolveEffectiveMaxDuration = (
   configuredMs: number,

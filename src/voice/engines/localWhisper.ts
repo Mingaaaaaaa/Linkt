@@ -17,24 +17,26 @@ import type {
 import { resolveVoiceContext, stopMediaStream } from './env';
 
 /**
- * 引擎 3：本地 Whisper（whisper.cpp WASM）
+ * 引擎 3：本地 Whisper（Transformers.js + ONNX/WASM，完全离线）
  *
- * 本期只做「接口 + 状态管理」，不真正加载模型（懒加载场景，模型约 75MB）：
- * - 可用性检测：环境支持（麦克风 + MediaRecorder）但模型未就绪 → 'not-ready'
- * - 设置界面据此提示「首次使用需下载模型（约 75MB）」，用户同意后才开始下载
- * - 录音部分与云端引擎共用同样的 MediaRecorder 采集逻辑
- * - 识别部分留 TODO（见 transcribeLocally）
+ * 模型与推理库都**按需从 CDN 动态加载**，不打进主包：
+ * - 用户第一次真正选择「本地 Whisper」时才下载（约 75MB，浏览器会缓存）
+ * - 下载完成后音频不出本机，无需任何 Key，也不受 CORS / 网络限制
  *
- * 设计意图：把「采集」与「识别」拆开，将来接入真实 WASM 时只需替换
- * transcribeLocally / prepareLocalModel，hook、组件、存储层都无需改动。
+ * 取舍：CDN 依赖意味着首次使用需要联网；换来的是主包体积不变、零后端。
+ * 若将来要完全自托管，只需把 TRANSFORMERS_URL / 模型 id 指到自己的地址。
  */
 
-/** 默认模型（whisper.cpp 的 ggml 量化模型，约 75MB） */
+/** 默认模型：Whisper tiny 的多语言量化版，浏览器内可用的最小选择 */
 export const DEFAULT_LOCAL_MODEL = {
-  id: 'ggml-base-q5_1',
+  id: 'Xenova/whisper-tiny',
   sizeMB: 75,
   url: '',
 } as const;
+
+/** Transformers.js 的 ESM 入口（懒加载，不进主包） */
+const TRANSFORMERS_URL =
+  'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.5/dist/transformers.min.js';
 
 export const LOCAL_MODEL_NOTE = '首次使用需下载模型（约 75MB）';
 
@@ -82,16 +84,121 @@ export const localWhisperStore = {
   },
 };
 
+/** 加载后的 ASR 管线（Transformers.js pipeline 的返回结果） */
+type AsrPipeline = (
+  audio: Float32Array,
+  options?: Record<string, unknown>,
+) => Promise<{ text?: string } | Array<{ text?: string }>>;
+
+/** 缓存的管线实例，避免重复初始化 */
+let pipelinePromise: Promise<AsrPipeline> | null = null;
+
 /**
- * 下载本地模型并初始化 WASM。
+ * 从 CDN 动态加载 Transformers.js 并建立 ASR 管线。
  *
- * @todo 真实实现步骤：
- *   1. const res = await fetch(modelURL)，用 ReadableStream 读取并计算进度，
- *      写入 CacheStorage（或 IndexedDB），下次启动直接命中缓存
- *   2. 在 Web Worker 里加载 whisper.wasm（SIMD；多线程需要 COOP/COEP 响应头）
- *   3. 初始化 context 成功后 localWhisperStore.set({ status: 'ready', progress: 1 })
- *   4. 失败时 set({ status: 'error', message }) 并允许重试
- * 当前只推进状态，让设置页面的交互与持久化先跑通。
+ * 首次调用会下载推理库与模型权重，进度通过 onProgress 回传，
+ * 供设置界面显示「已下载 xx%」。失败时抛出可读错误并清空缓存，允许重试。
+ */
+const loadPipeline = async (
+  config: LocalWhisperConfig,
+  onProgress?: (ratio: number, message: string) => void,
+): Promise<AsrPipeline> => {
+  if (pipelinePromise) return pipelinePromise;
+
+  pipelinePromise = (async () => {
+    let mod: {
+      pipeline: (
+        task: string,
+        model: string,
+        options?: unknown,
+      ) => Promise<AsrPipeline>;
+      env?: { backends?: { onnx?: { wasm?: Record<string, unknown> } } };
+    };
+    try {
+      mod = (await import(
+        /* webpackIgnore: true */ TRANSFORMERS_URL
+      )) as typeof mod;
+    } catch (error) {
+      throw createVoiceError(
+        'unknown',
+        `无法加载本地识别库（首次使用需要联网）：${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+
+    // 单线程 WASM：兼容性最好，不需要 COOP/COEP 跨源隔离头
+    const wasmBackend = mod.env?.backends?.onnx?.wasm;
+    if (wasmBackend) wasmBackend.numThreads = 1;
+
+    const modelId = config.modelId || DEFAULT_LOCAL_MODEL.id;
+    onProgress?.(
+      0,
+      `正在下载模型 ${modelId}（约 ${DEFAULT_LOCAL_MODEL.sizeMB}MB）…`,
+    );
+
+    const pipe = await mod.pipeline('automatic-speech-recognition', modelId, {
+      dtype: 'q8',
+      progress_callback: (event: {
+        status?: string;
+        progress?: number;
+        file?: string;
+      }) => {
+        if (event.status === 'progress' && typeof event.progress === 'number') {
+          onProgress?.(
+            Math.max(0, Math.min(1, event.progress / 100)),
+            `正在下载 ${event.file ?? '模型'}… ${Math.round(event.progress)}%`,
+          );
+        }
+      },
+    });
+
+    onProgress?.(1, '本地模型已就绪');
+    return pipe;
+  })();
+
+  try {
+    return await pipelinePromise;
+  } catch (error) {
+    pipelinePromise = null; // 失败后允许重试
+    throw error;
+  }
+};
+
+/** 把任意采样率的音频解码并重采样为 16kHz 单声道 Float32（Whisper 的输入格式） */
+const decodeTo16kMono = async (audio: Blob): Promise<Float32Array> => {
+  const arrayBuffer = await audio.arrayBuffer();
+  const AudioCtor =
+    (globalThis as { OfflineAudioContext?: typeof OfflineAudioContext })
+      .OfflineAudioContext ||
+    (globalThis as { webkitOfflineAudioContext?: typeof OfflineAudioContext })
+      .webkitOfflineAudioContext;
+
+  if (!AudioCtor) {
+    throw createVoiceError(
+      'unknown',
+      '当前浏览器不支持音频解码（OfflineAudioContext）',
+    );
+  }
+
+  // 以 16kHz 建上下文，浏览器解码时完成重采样
+  const decoded = await new AudioCtor(1, 1, 16000).decodeAudioData(arrayBuffer);
+  const channel = decoded.getChannelData(0);
+  const ratio = decoded.sampleRate / 16000;
+  if (Math.abs(ratio - 1) < 0.01) return channel;
+
+  // 部分实现会保留原采样率，这里按比例再重采样一次兜底
+  const length = Math.floor(channel.length / ratio);
+  const out = new Float32Array(length);
+  for (let i = 0; i < length; i++) {
+    out[i] = channel[Math.min(channel.length - 1, Math.floor(i * ratio))];
+  }
+  return out;
+};
+
+/**
+ * 下载并初始化本地模型（供设置界面在用户同意后调用）。
+ * 进度写入 localWhisperStore，组件可直接订阅。
  */
 export const prepareLocalModel = async (
   config: LocalWhisperConfig,
@@ -102,23 +209,60 @@ export const prepareLocalModel = async (
     progress: 0,
     message: `准备下载本地模型 ${config.modelId || DEFAULT_LOCAL_MODEL.id}（约 ${DEFAULT_LOCAL_MODEL.sizeMB}MB）…`,
   });
-  // TODO: 真实的模型下载 + WASM 初始化
+  try {
+    await loadPipeline(config, (ratio, message) =>
+      localWhisperStore.set({
+        status: 'downloading',
+        progress: ratio,
+        message,
+      }),
+    );
+    localWhisperStore.set({
+      status: 'ready',
+      progress: 1,
+      message: '本地模型已就绪',
+    });
+  } catch (error) {
+    localWhisperStore.set({
+      status: 'error',
+      progress: 0,
+      message: isVoiceError(error) ? error.message : '本地模型加载失败',
+    });
+    throw error;
+  }
 };
 
 /**
- * 把录好的音频交给本地模型识别。
- *
- * @todo 真实实现：AudioContext.decodeAudioData → 重采样到 16kHz 单声道
- *   Float32Array → 交给 whisper.wasm Worker → 返回 text。
+ * 把录好的音频交给本地模型识别（完全离线，音频不会离开浏览器）。
  */
 export const transcribeLocally = async (
-  _audio: Blob,
-  _config: LocalWhisperConfig,
+  audio: Blob,
+  config: LocalWhisperConfig,
 ): Promise<string> => {
-  throw createVoiceError(
-    'unknown',
-    '本地 Whisper 尚未接入（模型加载待实现），请先使用浏览器原生识别或云端 Whisper',
-  );
+  if (audio.size === 0) {
+    throw createVoiceError('unknown', '没有录到音频，请重试');
+  }
+
+  let samples: Float32Array;
+  try {
+    samples = await decodeTo16kMono(audio);
+  } catch (error) {
+    throw isVoiceError(error)
+      ? error
+      : createVoiceError('unknown', '音频解码失败，请重试');
+  }
+
+  const pipe = await loadPipeline(config);
+  const result = await pipe(samples, {
+    // 中文优先；模型是多语言版，指定语言能显著减少错认
+    language: config.language || 'chinese',
+    task: 'transcribe',
+  });
+
+  const text = Array.isArray(result)
+    ? result.map((item) => item.text ?? '').join('')
+    : (result?.text ?? '');
+  return text.trim();
 };
 
 /** 方便测试 / 调用方复用：创建本地 whisper.cpp 引擎 */

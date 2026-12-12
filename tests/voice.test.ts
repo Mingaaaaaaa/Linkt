@@ -454,13 +454,24 @@ describe('引擎可用性检测', () => {
     expect(result.note).toContain('75MB');
   });
 
-  it('本地 Whisper：prepareLocalModel 进入 downloading 状态后可被订阅者感知', async () => {
+  it('本地 Whisper：prepareLocalModel 先进入 downloading 并被订阅者感知', async () => {
     const listener = vi.fn();
     const unsubscribe = localWhisperStore.subscribe(listener);
-    await prepareLocalModel(DEFAULT_VOICE_CONFIG.local);
-    expect(localWhisperStore.state.status).toBe('downloading');
+    // jsdom 里加载不到 CDN，这里只验证「开始下载」这一状态转换确实发生了；
+    // 真实下载路径在浏览器里验证。
+    await prepareLocalModel(DEFAULT_VOICE_CONFIG.local).catch(() => undefined);
     expect(listener).toHaveBeenCalled();
+    const statuses = listener.mock.calls.map(
+      (call) => (call[0] as { status: string }).status,
+    );
+    expect(statuses).toContain('downloading');
     unsubscribe();
+  });
+
+  it('本地 Whisper：加载失败后状态落到 error 并带上可读提示', async () => {
+    await prepareLocalModel(DEFAULT_VOICE_CONFIG.local).catch(() => undefined);
+    expect(localWhisperStore.state.status).toBe('error');
+    expect(localWhisperStore.state.message).toBeTruthy();
   });
 
   it('checkAllEngines 一次返回三个引擎的结果', () => {
