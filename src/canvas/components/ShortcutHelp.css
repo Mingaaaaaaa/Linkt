@@ -78,3 +78,37 @@
   color: var(--lk-text-secondary);
   font-size: 13px;
 }
+
+/* 可编辑的工具快捷键 */
+.lk-shortcut-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.lk-shortcut-editable {
+  min-width: 44px;
+  padding: 3px 8px;
+  border: 1px dashed var(--lk-border-strong);
+  border-radius: var(--lk-radius-sm);
+  background: var(--lk-surface);
+  color: var(--lk-text);
+  font-family: var(--lk-font-mono);
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    border-color var(--lk-duration) var(--lk-ease),
+    background-color var(--lk-duration) var(--lk-ease);
+}
+
+.lk-shortcut-editable:hover {
+  border-color: var(--lk-accent);
+}
+
+.lk-shortcut-editable.is-recording {
+  border-color: var(--lk-accent);
+  background: var(--lk-accent-soft);
+  color: var(--lk-accent);
+  font-family: var(--lk-font-sans);
+}

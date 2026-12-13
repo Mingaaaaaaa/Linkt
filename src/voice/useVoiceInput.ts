@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   browserConfigOf,
+  checkAllEngines,
   checkEngine,
   cloudConfigOf,
   createVoiceEngine,
@@ -14,6 +15,7 @@ import type {
   VoiceEngine,
   VoiceEngineCallbacks,
   VoiceEngineContext,
+  VoiceEngineId,
   VoiceError,
   VoiceMode,
   VoiceStopReason,
@@ -90,6 +92,8 @@ export interface VoiceInputState {
 }
 
 export interface UseVoiceInputResult extends VoiceInputState {
+  /** 当前引擎出错时的降级建议：哪个引擎可用；null 表示没有建议 */
+  fallback: { engineId: VoiceEngineId } | null;
   /** 点击模式：未录音 → 开始；录音中 → 停止。按住模式：= start() + 松开时 stop() */
   toggle: () => Promise<void>;
   /** 开始录音（push-to-talk 按下） */
@@ -201,13 +205,35 @@ export const useVoiceInput = (
     }
   }, [clearTimers]);
 
-  /** 上报错误（用户主动取消不显示） */
+  /**
+   * 上报错误（用户主动取消不显示）。
+   *
+   * 如果当前引擎不可用（例如浏览器原生识别在国内网络下失败），
+   * 这里会顺便给出「可切换到哪个引擎」的建议，而不是让用户自己去猜。
+   */
   const reportError = useCallback((next: VoiceError) => {
     if (next.code === 'aborted') return;
     setError(next);
     setStatus(next.recoverable ? 'idle' : 'blocked');
     optionsRef.current.onError?.(next);
   }, []);
+
+  /**
+   * 计算降级建议：当前引擎不可用时，哪个引擎是可用的。
+   * 只做建议，不自动切换——切换引擎涉及用户偏好，应该由用户确认。
+   */
+  const fallback = useMemo(() => {
+    const config = optionsRef.current.config;
+    if (!config) return null;
+    const all = checkAllEngines(config);
+    const current = all.find((item) => item.engineId === config.engineId);
+    // 当前引擎可用且没报错时无需建议
+    if (!error || (current && current.state === 'available')) return null;
+    const alternative = all.find(
+      (item) => item.engineId !== config.engineId && item.state === 'available',
+    );
+    return alternative ? { engineId: alternative.engineId } : null;
+  }, [error]);
 
   // 超时上限用 ref 读取最新值，避免 setTimeout 闭包拿到旧配置
   const maxDurationRef = useRef(maxDurationMs);
@@ -427,6 +453,8 @@ export const useVoiceInput = (
     stopReason,
     error,
     interimText,
+    /** 当前引擎出错时的降级建议（可用引擎），null 表示没有建议 */
+    fallback,
     toggle,
     start,
     stop,

@@ -1,5 +1,16 @@
 import type React from 'react';
+import { useState } from 'react';
 import { Modal } from '../../ui/Modal';
+import { toast } from '../../ui/Toast';
+import {
+  DEFAULT_TOOL_KEYS,
+  findConflict,
+  getToolKeys,
+  resetToolKeys,
+  saveToolKeys,
+  TOOL_LABELS,
+} from '../shortcuts';
+import type { ToolType } from '../types';
 import './ShortcutHelp.css';
 
 interface ShortcutHelpProps {
@@ -90,38 +101,123 @@ const GROUPS: { title: string; items: ShortcutItem[] }[] = [
   },
 ];
 
-/** 快捷键说明面板 */
+/** 快捷键说明面板：上半部分可改工具键，下半部分是固定快捷键说明 */
 export const ShortcutHelp: React.FC<ShortcutHelpProps> = ({
   open,
   onClose,
-}) => (
-  <Modal open={open} onClose={onClose} title="键盘快捷键" width={720}>
-    <div className="lk-shortcuts">
-      {GROUPS.map((group) => (
-        <section key={group.title} className="lk-shortcut-group">
-          <h3 className="lk-shortcut-title">{group.title}</h3>
+}) => {
+  const [toolKeys, setToolKeys] =
+    useState<Record<ToolType, string>>(getToolKeys);
+  /** 正在录制新键的工具 */
+  const [recording, setRecording] = useState<ToolType | null>(null);
+
+  const startRecording = (tool: ToolType) => setRecording(tool);
+
+  /** 录制：按下某个键就把它设为该工具的快捷键 */
+  const handleKeyDown = (event: React.KeyboardEvent, tool: ToolType) => {
+    if (recording !== tool) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (event.key === 'Escape') {
+      setRecording(null);
+      return;
+    }
+    const key = event.key.toLowerCase();
+    if (!/^[a-z0-9]$/.test(key)) {
+      toast.error('只能用单个字母或数字');
+      return;
+    }
+
+    const conflict = findConflict(toolKeys, key, tool);
+    if (conflict) {
+      toast.error(
+        `「${key.toUpperCase()}」已被「${TOOL_LABELS[conflict]}」占用`,
+      );
+      return;
+    }
+
+    const next = { ...toolKeys, [tool]: key };
+    setToolKeys(next);
+    saveToolKeys(next);
+    setRecording(null);
+    toast.success(`「${TOOL_LABELS[tool]}」已改为 ${key.toUpperCase()}`);
+  };
+
+  const handleReset = () => {
+    resetToolKeys();
+    setToolKeys({ ...DEFAULT_TOOL_KEYS });
+    toast.success('已恢复默认快捷键');
+  };
+
+  return (
+    <Modal open={open} onClose={onClose} title="键盘快捷键" width={720}>
+      <div className="lk-shortcuts">
+        <section className="lk-shortcut-group">
+          <div className="lk-shortcut-title-row">
+            <h3 className="lk-shortcut-title">工具快捷键（可修改）</h3>
+            <button
+              type="button"
+              className="lk-btn lk-btn-ghost lk-btn-sm"
+              onClick={handleReset}
+            >
+              恢复默认
+            </button>
+          </div>
           <ul className="lk-shortcut-list">
-            {group.items.map((item) => (
-              <li key={`${group.title}-${item.id}`} className="lk-shortcut-row">
+            {(Object.keys(toolKeys) as ToolType[]).map((tool) => (
+              <li key={tool} className="lk-shortcut-row">
                 <span className="lk-shortcut-keys">
-                  {item.keys.map((key, index) => (
-                    <span
-                      key={`${item.id}-${key}`}
-                      className="lk-shortcut-combo"
-                    >
-                      {index > 0 ? (
-                        <span className="lk-shortcut-plus">+</span>
-                      ) : null}
-                      <kbd className="lk-shortcut-key">{key}</kbd>
-                    </span>
-                  ))}
+                  <button
+                    type="button"
+                    className={`lk-shortcut-key lk-shortcut-editable ${
+                      recording === tool ? 'is-recording' : ''
+                    }`}
+                    onClick={() => startRecording(tool)}
+                    onKeyDown={(e) => handleKeyDown(e, tool)}
+                    onBlur={() => setRecording(null)}
+                  >
+                    {recording === tool
+                      ? '按下新键…'
+                      : toolKeys[tool].toUpperCase()}
+                  </button>
                 </span>
-                <span className="lk-shortcut-desc">{item.desc}</span>
+                <span className="lk-shortcut-desc">{TOOL_LABELS[tool]}</span>
               </li>
             ))}
           </ul>
+          <p className="lk-hint">点一下按键框，然后按下你想用的字母或数字。</p>
         </section>
-      ))}
-    </div>
-  </Modal>
-);
+
+        {GROUPS.map((group) => (
+          <section key={group.title} className="lk-shortcut-group">
+            <h3 className="lk-shortcut-title">{group.title}</h3>
+            <ul className="lk-shortcut-list">
+              {group.items.map((item) => (
+                <li
+                  key={`${group.title}-${item.id}`}
+                  className="lk-shortcut-row"
+                >
+                  <span className="lk-shortcut-keys">
+                    {item.keys.map((key, index) => (
+                      <span
+                        key={`${item.id}-${key}`}
+                        className="lk-shortcut-combo"
+                      >
+                        {index > 0 ? (
+                          <span className="lk-shortcut-plus">+</span>
+                        ) : null}
+                        <kbd className="lk-shortcut-key">{key}</kbd>
+                      </span>
+                    ))}
+                  </span>
+                  <span className="lk-shortcut-desc">{item.desc}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </Modal>
+  );
+};

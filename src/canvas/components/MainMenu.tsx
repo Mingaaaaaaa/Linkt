@@ -47,6 +47,8 @@ interface MainMenuContentProps {
   onOpenModelSettings?: () => void;
   /** 打开语音输入设置（与模型设置分开：一个是模型来源，一个是识别方式） */
   onOpenVoiceSettings?: () => void;
+  /** 打开快捷键说明 / 自定义 */
+  onOpenShortcuts?: () => void;
   showGrid: boolean;
   onToggleGrid: () => void;
   viewBackgroundColor: string;
@@ -58,6 +60,7 @@ export const MainMenuContent: React.FC<MainMenuContentProps> = ({
   onClose,
   onOpenModelSettings,
   onOpenVoiceSettings,
+  onOpenShortcuts,
   showGrid,
   onToggleGrid,
   viewBackgroundColor,
@@ -419,6 +422,16 @@ export const MainMenuContent: React.FC<MainMenuContentProps> = ({
         onClick={() => {
           onClose();
           onOpenVoiceSettings?.();
+        }}
+      />
+
+      <MenuRow
+        icon={<SettingsIcon size={16} />}
+        label="键盘快捷键"
+        shortcut="?"
+        onClick={() => {
+          onClose();
+          onOpenShortcuts?.();
         }}
       />
 

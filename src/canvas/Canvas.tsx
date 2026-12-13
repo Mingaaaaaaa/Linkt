@@ -1463,6 +1463,7 @@ export const Canvas: React.FC<CanvasProps> = ({
           setShowAIDialog(false);
           setShowVoiceSettings(true);
         }}
+        onOpenShortcuts={() => setShowShortcuts(true)}
         boardSwitcher={
           <BoardSwitcher
             onBeforeSwitch={persistCurrentBoard}

@@ -13,7 +13,9 @@ import {
   getVoiceConfig,
   MicButton,
   mergeTranscript,
+  saveVoiceConfig,
   useVoiceInput,
+  VOICE_ENGINE_LABELS,
 } from '../../voice';
 import {
   buildModelGroups,
@@ -576,6 +578,31 @@ export const AIDialog: React.FC<AIDialogProps> = ({
           <div className="lk-ai-interim" aria-live="polite">
             <span className="lk-ai-interim-dot" aria-hidden="true" />
             {interimText || '正在听…'}
+          </div>
+        ) : null}
+
+        {/* 当前语音引擎不可用时，给出一键切换建议，而不是让用户干瞪眼 */}
+        {voice.fallback ? (
+          <div className="lk-ai-voice-fallback">
+            <span>
+              当前语音引擎不可用，可切换到 「
+              {VOICE_ENGINE_LABELS[voice.fallback.engineId].label}」
+            </span>
+            <button
+              type="button"
+              className="lk-btn lk-btn-primary lk-btn-sm"
+              onClick={() => {
+                const next = {
+                  ...getVoiceConfig(),
+                  engineId: voice.fallback!.engineId,
+                };
+                saveVoiceConfig(next);
+                toast.success('已切换语音引擎，请再试一次');
+                window.location.reload();
+              }}
+            >
+              切换
+            </button>
           </div>
         ) : null}
 

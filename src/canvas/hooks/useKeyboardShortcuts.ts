@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRandomId } from '../ElementUtils';
+import { toolForKey } from '../shortcuts';
 import type { ExcalidrawElement, ToolType } from '../types';
 
 interface CopyableElement extends ExcalidrawElement {
@@ -289,19 +290,8 @@ export const useKeyboardShortcuts = ({
 
       // ---- 工具快捷键（与工具栏提示一致）
       if (!cmdKey && !e.altKey && !inField && setCurrentTool) {
-        const toolKeyMap: Record<string, ToolType> = {
-          v: 'selection',
-          h: 'hand',
-          r: 'rectangle',
-          o: 'ellipse',
-          l: 'line',
-          a: 'arrow',
-          t: 'text',
-          p: 'freeDraw',
-          e: 'eraser',
-          i: 'image',
-        };
-        const tool = toolKeyMap[e.key.toLowerCase()];
+        // 工具快捷键可配置（见 src/canvas/shortcuts.ts）
+        const tool = toolForKey(e.key);
         if (tool) {
           e.preventDefault();
           setCurrentTool(tool);

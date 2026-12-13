@@ -419,3 +419,19 @@
     transform: scale(0.8);
   }
 }
+
+/* 语音引擎不可用时的降级建议 */
+.lk-ai-voice-fallback {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: -4px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--lk-warning) 35%, transparent);
+  border-radius: var(--lk-radius-sm);
+  background: var(--lk-warning-soft);
+  color: var(--lk-text-secondary);
+  font-size: 12px;
+}
