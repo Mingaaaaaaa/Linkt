@@ -949,6 +949,30 @@ test('player: play() 在完成后仍是重播（区别于 continuePlaying）', a
   assert.equal(host.live().length, 1, '元素不能被清空');
 });
 
+test('player: 完成后 onArtworkComplete 被调用一次（用于自动自检/居中）', async () => {
+  const clock = makeClock();
+  const host = new TestHost();
+  let completions = 0;
+  // TestHost 的方法在原型上，展开复制会丢失——直接挂到实例上
+  (host as unknown as Record<string, unknown>).onArtworkComplete = () => {
+    completions += 1;
+  };
+  const hostWithHook = host as never;
+  const player = createPlayer(clock);
+  const plan = normalizePlan({
+    summary: 's',
+    steps: [
+      { action: 'create', id: 's1', animate: false, elements: [rect({ id: 'a' })] },
+      { action: 'create', id: 's2', animate: false, elements: [rect({ id: 'b', x: 200 })] },
+    ],
+  });
+  player.load(plan, hostWithHook);
+  player.play();
+  await run(clock, 1500);
+  assert.equal(player.getState().status, 'completed');
+  assert.equal(completions, 1, '完成时应恰好通知一次');
+});
+
 // ---------------------------------------------------------------- 运行
 let failed = 0;
 for (const { name, fn } of tests) {

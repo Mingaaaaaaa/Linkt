@@ -213,7 +213,8 @@ export const useFramePlayback = ({
     async (prompt: string) => {
       const player = getPlayer();
       intentRef.current = prompt;
-      // 新一轮绘制：清掉上一轮的自检结论
+      // 新一轮绘制：清掉上一轮的自检结论，并允许本轮完成后自动再检
+      autoCritiquedRef.current = false;
       setCritic(null);
       setCriticError(null);
       setError(null);
@@ -677,6 +678,23 @@ export const useFramePlayback = ({
     },
     [applyFixes],
   );
+
+  /**
+   * 绘制完成 → 自动自检。
+   *
+   * 用户要的是"AI 自己画完之后看一眼"，而不是手动点按钮。
+   * 只在真正画完（不是被停止/取消）时触发，且每次计划只自动跑一次。
+   */
+  const autoCritiquedRef = useRef(false);
+  useEffect(() => {
+    if (state.status !== 'completed') return;
+    if (autoCritiquedRef.current) return;
+    const player = getPlayer();
+    // 必须有内容才检查
+    if (player.getExecutedCount() === 0) return;
+    autoCritiquedRef.current = true;
+    void runCritic({ autoFix: true });
+  }, [state.status, getPlayer, runCritic]);
 
   return {
     player: getPlayer(),
