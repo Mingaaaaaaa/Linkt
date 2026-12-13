@@ -218,3 +218,25 @@ export const TrashIcon: React.FC<IconProps> = ({
     <path d="M10 11v6M14 11v6" />
   </svg>
 );
+
+/** 麦克风：语音输入设置 */
+export const MicIcon: React.FC<IconProps> = ({
+  size = 16,
+  color = 'currentColor',
+}: IconProps) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke={color}
+    strokeWidth="1.8"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <rect x="9" y="2.5" width="6" height="11" rx="3" />
+    <path d="M5 11a7 7 0 0 0 14 0" />
+    <path d="M12 18v3.5" />
+  </svg>
+);

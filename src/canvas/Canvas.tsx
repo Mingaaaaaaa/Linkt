@@ -6,6 +6,7 @@ import {
 } from '../services/CollaborationService';
 import { useCanvasStore } from '../store/';
 import { useBoardStore } from '../store/boards';
+import { Modal } from '../ui/Modal';
 import { resolveCanvasBackground, useThemeStore } from '../ui/theme';
 import {
   CollaborationCursors,
@@ -23,6 +24,7 @@ import {
   useFramePlayback,
 } from './components/ai/frame';
 import { ModelSettings } from './components/ai/ModelSettings';
+import { VoiceSettings } from './components/ai/VoiceSettings';
 import { BoardSwitcher } from './components/BoardSwitcher';
 import { ContextMenu } from './components/ContextMenu';
 import { type SaveState, SaveStatus } from './components/SaveStatus';
@@ -182,6 +184,7 @@ export const Canvas: React.FC<CanvasProps> = ({
   const [showShortcuts, setShowShortcuts] = useState(false);
   // 全局模型设置
   const [showModelSettings, setShowModelSettings] = useState(false);
+  const [showVoiceSettings, setShowVoiceSettings] = useState(false);
 
   // 画板菜单展开时，左侧样式面板临时让位，避免两个浮层叠在一起
   const [boardMenuOpen, setBoardMenuOpen] = useState(false);
@@ -1456,6 +1459,10 @@ export const Canvas: React.FC<CanvasProps> = ({
         collaborationSession={collaborationSession}
         onOpenAIDialog={() => setShowAIDialog(true)}
         onOpenModelSettings={openModelSettings}
+        onOpenVoiceSettings={() => {
+          setShowAIDialog(false);
+          setShowVoiceSettings(true);
+        }}
         boardSwitcher={
           <BoardSwitcher
             onBeforeSwitch={persistCurrentBoard}
@@ -1619,6 +1626,24 @@ export const Canvas: React.FC<CanvasProps> = ({
       />
 
       {/* 模型设置：全局配置，从设置入口或未配置时进入 */}
+      <Modal
+        open={showVoiceSettings}
+        onClose={() => setShowVoiceSettings(false)}
+        title="语音输入"
+        width={560}
+        footer={
+          <button
+            type="button"
+            className="lk-btn lk-btn-primary"
+            onClick={() => setShowVoiceSettings(false)}
+          >
+            完成
+          </button>
+        }
+      >
+        <VoiceSettings />
+      </Modal>
+
       <ModelSettings
         open={showModelSettings}
         onClose={() => setShowModelSettings(false)}

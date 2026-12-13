@@ -22,6 +22,7 @@ import {
   GithubIcon,
   GridIcon,
   ImportIcon,
+  MicIcon,
   PaletteIcon,
   SaveIcon,
   ScaleIcon,
@@ -44,6 +45,8 @@ interface MainMenuContentProps {
   onClose: () => void;
   /** 打开全局模型设置 */
   onOpenModelSettings?: () => void;
+  /** 打开语音输入设置（与模型设置分开：一个是模型来源，一个是识别方式） */
+  onOpenVoiceSettings?: () => void;
   showGrid: boolean;
   onToggleGrid: () => void;
   viewBackgroundColor: string;
@@ -54,6 +57,7 @@ interface MainMenuContentProps {
 export const MainMenuContent: React.FC<MainMenuContentProps> = ({
   onClose,
   onOpenModelSettings,
+  onOpenVoiceSettings,
   showGrid,
   onToggleGrid,
   viewBackgroundColor,
@@ -406,6 +410,15 @@ export const MainMenuContent: React.FC<MainMenuContentProps> = ({
         onClick={() => {
           onClose();
           onOpenModelSettings?.();
+        }}
+      />
+
+      <MenuRow
+        icon={<MicIcon size={16} />}
+        label="语音输入"
+        onClick={() => {
+          onClose();
+          onOpenVoiceSettings?.();
         }}
       />
 

@@ -33,6 +33,8 @@ interface ToolbarProps {
   menuAnchor?: (el: HTMLElement | null) => void;
   /** 打开全局模型设置 */
   onOpenModelSettings?: () => void;
+  /** 打开语音输入设置 */
+  onOpenVoiceSettings?: () => void;
   /** 画板切换器（由画布层注入，避免工具栏依赖多画板状态） */
   boardSwitcher?: React.ReactNode;
 }
@@ -78,6 +80,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   onOpenAIDialog,
   menuAnchor,
   onOpenModelSettings,
+  onOpenVoiceSettings,
   boardSwitcher,
 }) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -166,6 +169,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
         viewBackgroundColor={viewBackgroundColor}
         onChangeBackgroundColor={setViewBackgroundColor}
         onOpenModelSettings={onOpenModelSettings}
+        onOpenVoiceSettings={onOpenVoiceSettings}
       />
 
       <div className="lk-toolbar lk-toolbar-left">

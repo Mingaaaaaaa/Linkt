@@ -208,7 +208,9 @@ export const Select: React.FC<SelectProps> = ({
   // biome-ignore lint/correctness/useExhaustiveDependencies: 只在打开时定位一次，之后由搜索逻辑更新高亮
   useLayoutEffect(() => {
     if (!open) return;
-    const rect = triggerRef.current?.getBoundingClientRect();
+    const rect = (
+      triggerRef.current ?? rootRef.current
+    )?.getBoundingClientRect();
     if (rect) {
       const MARGIN = 12;
       const spaceBelow = window.innerHeight - rect.bottom - MARGIN;

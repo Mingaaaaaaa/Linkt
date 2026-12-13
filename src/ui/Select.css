@@ -90,13 +90,14 @@
 }
 
 /* portal 版本：fixed 定位，不受父级 overflow / transform 影响。
-   top/bottom/left/width 由 JS 按触发按钮的矩形设置。 */
+   top/bottom/left/width 由 JS 按触发按钮的矩形设置。
+   层级必须高于模态框（1400），否则会被遮罩压住、只剩文字浮在外面。
+   宽度完全由 JS 按触发按钮设置——fixed 定位下 `min-width: 100%`
+   会相对视口计算，把宽度撑到整个窗口。 */
 .lk-select2-popup-fixed {
   position: fixed;
-}
-
-/* 弹层本身不透明，避免透出下面的内容 */
-.lk-select2-popup-fixed {
+  z-index: var(--lk-z-popover);
+  min-width: 0;
   background: var(--lk-surface);
 }
 
