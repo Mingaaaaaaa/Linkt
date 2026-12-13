@@ -549,28 +549,33 @@ export const AIDialog: React.FC<AIDialogProps> = ({
             : '先生成预览，确认效果后再整体插入到画板。'}
         </p>
 
-        <textarea
-          ref={promptRef}
-          className="lk-textarea lk-ai-prompt"
-          value={prompt}
-          onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
-            setPrompt(e.target.value)
-          }
-          onKeyDown={handleKeyDown}
-          placeholder={
-            mode === 'frame'
-              ? '描述你想画的图，例如：画一个太阳、两朵云和一座山的风景'
-              : '请输入你的需求…'
-          }
-          disabled={isLoading}
-          rows={4}
-        />
+        <div className="lk-ai-prompt-wrap">
+          <textarea
+            ref={promptRef}
+            className="lk-textarea lk-ai-prompt"
+            value={prompt}
+            onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) =>
+              setPrompt(e.target.value)
+            }
+            onKeyDown={handleKeyDown}
+            placeholder={
+              mode === 'frame'
+                ? '描述你想画的图，例如：画一个太阳、两朵云和一座山的风景'
+                : '请输入你的需求…'
+            }
+            disabled={isLoading}
+            rows={4}
+          />
+          {/* 麦克风放在输入框内右上角：和输入行为在同一处，不用往下面找 */}
+          <div className="lk-ai-prompt-tools">
+            <MicButton voice={voice} size="sm" disabled={isLoading} />
+          </div>
+        </div>
         <div className="lk-ai-prompt-footer">
           <span className="lk-hint">
             Ctrl / ⌘ + Enter 提交 · 提交后开始
             {mode === 'frame' ? '逐帧绘制' : '生成'}
           </span>
-          <MicButton voice={voice} size="sm" disabled={isLoading} />
         </div>
 
         {/* 实时转写预览：说话时把中间结果灰显在输入框下方 */}

@@ -435,3 +435,23 @@
   color: var(--lk-text-secondary);
   font-size: 12px;
 }
+
+/* 输入区：麦克风内嵌在 textarea 右上角 */
+.lk-ai-prompt-wrap {
+  position: relative;
+}
+
+.lk-ai-prompt-wrap .lk-ai-prompt {
+  /* 给右下角的工具留出空间，避免文字被按钮压住 */
+  padding-bottom: 40px;
+}
+
+.lk-ai-prompt-tools {
+  position: absolute;
+  /* 避让 textarea 右下角的缩放柄 */
+  right: 18px;
+  bottom: 8px;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
