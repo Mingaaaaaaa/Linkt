@@ -621,7 +621,7 @@ export const useFramePlayback = ({
    * 直到模型认为没问题或用完轮次。所有修复都走播放器，因此可撤销、可回看。
    */
   const runCritic = useCallback(
-    async (options: { autoFix?: boolean } = {}) => {
+    async (options: { autoFix?: boolean; silent?: boolean } = {}) => {
       // 同步锁：拦住在同一次渲染里连续点击
       if (critiquingRef.current) return;
       critiquingRef.current = true;
@@ -663,7 +663,9 @@ export const useFramePlayback = ({
         }
         if (stillCurrent()) criticDoneRef.current += 1;
       } catch (error) {
-        if (stillCurrent()) {
+        // 自动自检失败时保持安静：常见原因是当前模型不支持图片输入，
+        // 这种情况下不应该在画完后弹一个用户看不懂的错误。
+        if (stillCurrent() && !options.silent) {
           setCriticError(
             error instanceof Error ? error.message : '自检失败，请稍后再试',
           );
@@ -693,7 +695,7 @@ export const useFramePlayback = ({
     // 必须有内容才检查
     if (player.getExecutedCount() === 0) return;
     autoCritiquedRef.current = true;
-    void runCritic({ autoFix: true });
+    void runCritic({ autoFix: true, silent: true });
   }, [state.status, getPlayer, runCritic]);
 
   return {
