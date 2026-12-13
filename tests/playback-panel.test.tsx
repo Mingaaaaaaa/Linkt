@@ -176,7 +176,7 @@ describe('PlaybackPanel 进度呈现', () => {
     });
 
     const labels = Array.from(
-      el.querySelectorAll('.aif-speed-wrap .lk-select2-option-label'),
+      document.querySelectorAll('.lk-select2-option-label'),
     ).map((n) => n.textContent);
     expect(labels).toEqual(['0.5x', '1x', '1.5x', '2x', '3x']);
   });

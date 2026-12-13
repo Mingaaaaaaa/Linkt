@@ -1,4 +1,8 @@
 import type React from 'react';
+
+/** 单次渲染的行数上限，避免超大模型列表拖垮渲染 */
+const MAX_RENDERED_ROWS = 120;
+
 import {
   useEffect,
   useId,
@@ -7,6 +11,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDownIcon } from './icons';
 import './Select.css';
 
@@ -89,9 +94,19 @@ export const Select: React.FC<SelectProps> = ({
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(-1);
   const [dropUp, setDropUp] = useState(false);
+  /** 弹层用 fixed 定位渲染到 body，避免被 overflow 容器裁剪 */
+  const [anchor, setAnchor] = useState<{
+    left: number;
+    top: number;
+    bottom: number;
+    width: number;
+    /** 展开方向上的可用高度，用于限制弹层不超出视口 */
+    maxHeight: number;
+  } | null>(null);
 
   const rootRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listboxId = useId();
@@ -134,6 +149,19 @@ export const Select: React.FC<SelectProps> = ({
       }
     }
 
+    // 选项极多时（例如 OpenRouter 有 400+ 模型）只渲染前若干条：
+    // 一次性生成上千个 DOM 节点会拖慢渲染、并让截图/合成卡住。
+    // 搜索框本来就是筛选入口，超出部分提示用户继续输入即可。
+    if (result.length > MAX_RENDERED_ROWS) {
+      const trimmed = result.slice(0, MAX_RENDERED_ROWS);
+      trimmed.push({
+        kind: 'header',
+        key: 'h:more',
+        label: `还有 ${result.length - MAX_RENDERED_ROWS} 项，输入关键词继续筛选`,
+      });
+      return trimmed;
+    }
+
     // 没有匹配项且允许自定义：把输入本身作为可提交的新值
     if (result.length === 0 && customOption) {
       const label = customOption(query.trim());
@@ -167,7 +195,10 @@ export const Select: React.FC<SelectProps> = ({
   useEffect(() => {
     if (!open) return;
     const onPointerDown = (event: MouseEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+      const target = event.target as Node;
+      // 弹层现在挂在 body 下，点它内部不算"外部"
+      if (popupRef.current?.contains(target)) return;
+      if (!rootRef.current?.contains(target)) setOpen(false);
     };
     document.addEventListener('mousedown', onPointerDown);
     return () => document.removeEventListener('mousedown', onPointerDown);
@@ -179,8 +210,19 @@ export const Select: React.FC<SelectProps> = ({
     if (!open) return;
     const rect = triggerRef.current?.getBoundingClientRect();
     if (rect) {
-      const spaceBelow = window.innerHeight - rect.bottom;
-      setDropUp(spaceBelow < 280 && rect.top > spaceBelow);
+      const MARGIN = 12;
+      const spaceBelow = window.innerHeight - rect.bottom - MARGIN;
+      const spaceAbove = rect.top - MARGIN;
+      const up = spaceBelow < 320 && spaceAbove > spaceBelow;
+      setDropUp(up);
+      setAnchor({
+        left: rect.left,
+        top: rect.bottom + 6,
+        bottom: window.innerHeight - rect.top + 6,
+        width: rect.width,
+        // 至少留 180px，宁可超出一点也不要缩成一条缝
+        maxHeight: Math.max(180, up ? spaceAbove : spaceBelow),
+      });
     }
     const index = rows.findIndex(
       (row) => row.kind === 'option' && row.option.value === value,
@@ -386,44 +428,58 @@ export const Select: React.FC<SelectProps> = ({
         <ChevronDownIcon size={14} />
       </button>
 
-      {open ? (
-        <div className={`lk-select2-popup ${dropUp ? 'is-up' : ''}`}>
-          {withSearch ? (
-            <div className="lk-select2-search">
-              <input
-                ref={searchRef}
-                className="lk-select2-search-input"
-                value={query}
-                onChange={(e) => handleQueryChange(e.target.value)}
-                placeholder="搜索…"
-                aria-label="搜索选项"
-                autoComplete="off"
-                spellCheck={false}
-              />
-            </div>
-          ) : null}
+      {open && anchor
+        ? createPortal(
+            <div
+              ref={popupRef}
+              className={`lk-select2-popup lk-select2-popup-fixed ${
+                dropUp ? 'is-up' : ''
+              }`}
+              style={{
+                left: anchor.left,
+                width: anchor.width,
+                maxHeight: anchor.maxHeight,
+                ...(dropUp ? { bottom: anchor.bottom } : { top: anchor.top }),
+              }}
+            >
+              {withSearch ? (
+                <div className="lk-select2-search">
+                  <input
+                    ref={searchRef}
+                    className="lk-select2-search-input"
+                    value={query}
+                    onChange={(e) => handleQueryChange(e.target.value)}
+                    placeholder="搜索…"
+                    aria-label="搜索选项"
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </div>
+              ) : null}
 
-          <div
-            ref={listRef}
-            id={listboxId}
-            role="listbox"
-            tabIndex={-1}
-            aria-activedescendant={
-              activeRow && activeRow.kind !== 'header'
-                ? `${listboxId}-${activeRow.key}`
-                : undefined
-            }
-            className={`lk-select2-list ${rows.length <= 3 ? 'is-short' : ''}`}
-            onKeyDown={handleKeyDown}
-          >
-            {rows.length === 0 ? (
-              <div className="lk-select2-empty">{emptyText}</div>
-            ) : (
-              rows.map(renderRow)
-            )}
-          </div>
-        </div>
-      ) : null}
+              <div
+                ref={listRef}
+                id={listboxId}
+                role="listbox"
+                tabIndex={-1}
+                aria-activedescendant={
+                  activeRow && activeRow.kind !== 'header'
+                    ? `${listboxId}-${activeRow.key}`
+                    : undefined
+                }
+                className={`lk-select2-list ${rows.length <= 3 ? 'is-short' : ''}`}
+                onKeyDown={handleKeyDown}
+              >
+                {rows.length === 0 ? (
+                  <div className="lk-select2-empty">{emptyText}</div>
+                ) : (
+                  rows.map(renderRow)
+                )}
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
     </div>
   );
 };

@@ -286,12 +286,12 @@ describe('AI 对话框：按提供商分组的模型下拉', () => {
 
     // 分组标题 + 组内模型
     expect(
-      Array.from(el.querySelectorAll('.lk-select2-group')).map(
+      Array.from(document.querySelectorAll('.lk-select2-group')).map(
         (n) => n.textContent,
       ),
     ).toEqual(['DeepSeek', 'OpenRouter']);
     expect(
-      Array.from(el.querySelectorAll('.lk-select2-option-label')).map(
+      Array.from(document.querySelectorAll('.lk-select2-option-label')).map(
         (n) => n.textContent,
       ),
     ).toEqual(['deepseek-chat', 'deepseek-reasoner', 'openai/gpt-4o-mini']);
@@ -299,18 +299,18 @@ describe('AI 对话框：按提供商分组的模型下拉', () => {
     expect(fetchMock).not.toHaveBeenCalled();
 
     // 输入即筛选（不区分大小写）
-    const search = el.querySelector<HTMLInputElement>(
+    const search = document.querySelector<HTMLInputElement>(
       '.lk-select2-search-input',
     ) as HTMLInputElement;
     await typeInto(search, 'REASON');
     expect(
-      Array.from(el.querySelectorAll('.lk-select2-option-label')).map(
+      Array.from(document.querySelectorAll('.lk-select2-option-label')).map(
         (n) => n.textContent,
       ),
     ).toEqual(['deepseek-reasoner']);
     // 只剩 DeepSeek 分组
     expect(
-      Array.from(el.querySelectorAll('.lk-select2-group')).map(
+      Array.from(document.querySelectorAll('.lk-select2-group')).map(
         (n) => n.textContent,
       ),
     ).toEqual(['DeepSeek']);
@@ -344,12 +344,12 @@ describe('AI 对话框：按提供商分组的模型下拉', () => {
       trigger.click();
       await new Promise((r) => setTimeout(r, 20));
     });
-    const search = el.querySelector<HTMLInputElement>(
+    const search = document.querySelector<HTMLInputElement>(
       '.lk-select2-search-input',
     ) as HTMLInputElement;
     await typeInto(search, 'my-private-model');
 
-    const custom = el.querySelector('.lk-select2-option.is-custom');
+    const custom = document.querySelector('.lk-select2-option.is-custom');
     expect(custom?.textContent).toContain('使用自定义模型「my-private-model」');
 
     await act(async () => {
@@ -403,13 +403,13 @@ describe('AI 对话框：按提供商分组的模型下拉', () => {
       await new Promise((r) => setTimeout(r, 20));
     });
     expect(
-      Array.from(el.querySelectorAll('.lk-select2-option-label')).map(
+      Array.from(document.querySelectorAll('.lk-select2-option-label')).map(
         (n) => n.textContent,
       ),
     ).toContain('new-model');
     // 选择会被记住
     const option = Array.from(
-      el.querySelectorAll<HTMLElement>('.lk-select2-option'),
+      document.querySelectorAll<HTMLElement>('.lk-select2-option'),
     ).find((n) => n.textContent?.includes('new-model'));
     await act(async () => {
       option?.dispatchEvent(new MouseEvent('click', { bubbles: true }));

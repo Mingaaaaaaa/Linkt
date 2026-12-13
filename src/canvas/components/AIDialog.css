@@ -301,10 +301,10 @@
 /* 模型状态条：只显示当前模型 + 设置入口 */
 .lk-ai-model-bar {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
-  padding: 8px 12px;
+  gap: 10px;
+  padding: 10px 12px;
   border: 1px solid var(--lk-border);
   border-radius: var(--lk-radius-sm);
   background: var(--lk-surface-muted);
@@ -351,8 +351,18 @@
 }
 
 .lk-ai-model-picker {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: 4px;
   min-width: 0;
+}
+
+/* 选中模型来自哪个提供商：放在选择框下方，不与之挤在同一行 */
+.lk-ai-model-source {
+  padding-left: 2px;
+  color: var(--lk-text-muted);
+  font-size: 11px;
 }
 
 .lk-ai-model-picker .lk-select2-trigger {

@@ -70,6 +70,8 @@
   position: absolute;
   /* 高于模态框内容，避免被面板裁剪或盖住 */
   z-index: var(--lk-z-menu);
+  display: flex;
+  flex-direction: column;
   top: calc(100% + 6px);
   left: 0;
   width: 100%;
@@ -85,6 +87,17 @@
 .lk-select2-popup.is-up {
   top: auto;
   bottom: calc(100% + 6px);
+}
+
+/* portal 版本：fixed 定位，不受父级 overflow / transform 影响。
+   top/bottom/left/width 由 JS 按触发按钮的矩形设置。 */
+.lk-select2-popup-fixed {
+  position: fixed;
+}
+
+/* 弹层本身不透明，避免透出下面的内容 */
+.lk-select2-popup-fixed {
+  background: var(--lk-surface);
 }
 
 .lk-select2-search {
@@ -108,9 +121,12 @@
 }
 
 .lk-select2-list {
-  /* 固定高度而非 max-height：切换「加载中 / 无结果 / 有结果」时弹层高度不变，
-     否则在模态框里会带着整个面板一起跳 */
+  /* 高度上限固定：切换「加载中 / 无结果 / 有结果」时弹层高度不跳；
+     实际高度受弹层 max-height 约束，短列表时不撑满 */
+  max-height: 260px;
   height: 260px;
+  flex: 1;
+  min-height: 0;
   padding: 4px;
   overflow-y: auto;
   overscroll-behavior: contain;

@@ -583,7 +583,6 @@ export const AIDialog: React.FC<AIDialogProps> = ({
         <div className={`lk-ai-model-bar ${configured ? '' : 'is-missing'}`}>
           {hasProviders ? (
             <>
-              <span className="lk-ai-model-caption">模型</span>
               <div className="lk-ai-model-picker">
                 <Select
                   value={
@@ -613,16 +612,18 @@ export const AIDialog: React.FC<AIDialogProps> = ({
                   }
                   aria-label="选择模型"
                 />
+                {activeOption ? (
+                  <span className="lk-ai-model-source">
+                    来自 {activeOption.providerName}
+                  </span>
+                ) : null}
               </div>
-              {activeOption ? (
-                <span className="lk-chip">{activeOption.providerName}</span>
-              ) : null}
               <button
                 type="button"
                 className="lk-btn lk-btn-ghost lk-btn-sm lk-ai-model-settings"
                 onClick={onOpenModelSettings}
               >
-                管理 API
+                管理
               </button>
             </>
           ) : (
