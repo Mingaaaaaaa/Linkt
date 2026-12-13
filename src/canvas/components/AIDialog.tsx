@@ -543,12 +543,6 @@ export const AIDialog: React.FC<AIDialogProps> = ({
       }
     >
       <div className="lk-ai-dialog">
-        <p className="lk-hint">
-          {mode === 'frame'
-            ? 'AI 会像人一样在画布上一步步作画，过程中可以暂停、单步或调整速度。'
-            : '先生成预览，确认效果后再整体插入到画板。'}
-        </p>
-
         <div className="lk-ai-prompt-wrap">
           <textarea
             ref={promptRef}
@@ -571,12 +565,6 @@ export const AIDialog: React.FC<AIDialogProps> = ({
             <MicButton voice={voice} size="sm" disabled={isLoading} />
           </div>
         </div>
-        <div className="lk-ai-prompt-footer">
-          <span className="lk-hint">
-            Ctrl / ⌘ + Enter 提交 · 提交后开始
-            {mode === 'frame' ? '逐帧绘制' : '生成'}
-          </span>
-        </div>
 
         {/* 实时转写预览：说话时把中间结果灰显在输入框下方 */}
         {voice.isRecording || interimText ? (
@@ -597,11 +585,9 @@ export const AIDialog: React.FC<AIDialogProps> = ({
               type="button"
               className="lk-btn lk-btn-primary lk-btn-sm"
               onClick={() => {
-                const next = {
-                  ...getVoiceConfig(),
-                  engineId: voice.fallback!.engineId,
-                };
-                saveVoiceConfig(next);
+                const suggested = voice.fallback?.engineId;
+                if (!suggested) return;
+                saveVoiceConfig({ ...getVoiceConfig(), engineId: suggested });
                 toast.success('已切换语音引擎，请再试一次');
                 window.location.reload();
               }}
@@ -644,11 +630,6 @@ export const AIDialog: React.FC<AIDialogProps> = ({
                   }
                   aria-label="选择模型"
                 />
-                {activeOption ? (
-                  <span className="lk-ai-model-source">
-                    来自 {activeOption.providerName}
-                  </span>
-                ) : null}
               </div>
               <button
                 type="button"
