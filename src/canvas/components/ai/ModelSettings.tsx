@@ -309,6 +309,7 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
     });
     const store = upsertProvider(saved);
     const savedProvider = store.providers.find((p) => p.id === saved.id);
+    const isNew = !existing;
     reload();
     setDraft(savedProvider ? draftFromProvider(savedProvider) : emptyDraft());
     setDraftModels([]);
@@ -318,6 +319,12 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
     onSaved?.();
     // 保存后立即重新拉取，列表数量马上更新
     if (savedProvider) void fetchModels(savedProvider.id);
+    // 新增：保存即完成，直接关掉弹窗，不用再点「完成」
+    // 编辑：留在弹窗里，方便继续调整其它字段
+    if (isNew) {
+      onClose();
+      return;
+    }
   };
 
   const handleDelete = (id: string) => {

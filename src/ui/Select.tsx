@@ -413,7 +413,7 @@ export const Select: React.FC<SelectProps> = ({
                 ? `${listboxId}-${activeRow.key}`
                 : undefined
             }
-            className="lk-select2-list"
+            className={`lk-select2-list ${rows.length <= 3 ? 'is-short' : ''}`}
             onKeyDown={handleKeyDown}
           >
             {rows.length === 0 ? (
