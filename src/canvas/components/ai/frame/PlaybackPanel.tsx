@@ -1,6 +1,7 @@
 import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Select } from '../../../../ui/Select';
+import type { CriticResult } from './critic';
 import type { AIDrawPlan, PlaybackState } from './types';
 import './frame.css';
 
@@ -18,6 +19,11 @@ interface PlaybackPanelProps {
   onSeekCommit?: () => void;
   onCancel: () => void;
   onRollback: () => void;
+  /** 视觉自检：检查画完的结果 */
+  onCheck?: () => void;
+  isChecking?: boolean;
+  critic?: CriticResult | null;
+  criticError?: string | null;
   onCommit: () => void;
   /** 同一句需求让 AI 重新生成一版 */
   onRegenerate?: () => void;
@@ -58,6 +64,10 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
   onSeekCommit,
   onCancel,
   onRollback,
+  onCheck,
+  isChecking = false,
+  critic = null,
+  criticError = null,
   onCommit,
   onRegenerate,
   canRegenerate = false,
@@ -248,6 +258,40 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
                    「重画」会丢掉当前这版，所以和「撤销绘制」放在一起，避免被当成轻量播放操作误点。
                 ② 回放控制——怎么看已经画好的东西（播放 / 下一步 / 倍速）。
               */}
+              {criticError ? (
+                <div className="aif-critic aif-critic-error">{criticError}</div>
+              ) : null}
+
+              {critic ? (
+                <div className="aif-critic">
+                  <div className="aif-critic-summary">
+                    <span
+                      className={`aif-critic-badge ${
+                        critic.acceptable ? 'is-ok' : 'is-warn'
+                      }`}
+                    >
+                      {critic.acceptable ? '看起来没问题' : '发现可改进之处'}
+                    </span>
+                    {critic.summary ? <span>{critic.summary}</span> : null}
+                  </div>
+                  {critic.issues.length > 0 ? (
+                    <ul className="aif-critic-issues">
+                      {critic.issues.map((issue) => (
+                        <li
+                          key={issue.problem}
+                          className={
+                            issue.severity === 'blocker' ? 'is-blocker' : ''
+                          }
+                        >
+                          <strong>{issue.problem}</strong>
+                          {issue.fix ? <span>{issue.fix}</span> : null}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
+
               <div className="aif-controls aif-controls-outcome">
                 {state.status === 'playing' ||
                 state.status === 'paused' ||
@@ -262,6 +306,17 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
                   </button>
                 ) : (
                   <>
+                    {onCheck && (
+                      <button
+                        type="button"
+                        className="aif-btn"
+                        onClick={onCheck}
+                        disabled={isChecking}
+                        title="让 AI 看一眼画好的图，指出哪里不对"
+                      >
+                        {isChecking ? '检查中…' : '检查效果'}
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="aif-btn aif-btn-danger"

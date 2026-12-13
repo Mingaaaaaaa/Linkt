@@ -3,9 +3,11 @@ import { useCanvasStore } from '../../../../store';
 import type { ExcalidrawElement } from '../../../types';
 import type { GeneratePlanOptions } from './aiService';
 import { generateDrawPlan } from './aiService';
+import { type CriticResult, runVisualCritic } from './critic';
 import { markVisible } from './elementFactory';
 import { normalizePlan } from './normalize';
 import { AIPlanPlayer } from './player';
+import { snapshotCanvas } from './snapshot';
 import type {
   AIDrawPlan,
   BroadcastOp,
@@ -170,6 +172,10 @@ export const useFramePlayback = ({
   const start = useCallback(
     async (prompt: string) => {
       const player = getPlayer();
+      intentRef.current = prompt;
+      // 新一轮绘制：清掉上一轮的自检结论
+      setCritic(null);
+      setCriticError(null);
       setError(null);
       setIsLoading(true);
       // 上一次任务若还在播放，先停止并保留其已完成部分
@@ -343,6 +349,15 @@ export const useFramePlayback = ({
   }, [openBatch, getPlayer]);
 
   /** 拖动进度条：跳到指定帧（可直接前后调整） */
+  // ---- 视觉自检 ----
+  /** 用户最近一次绘制的需求，供自检判断"画出来的是不是这个" */
+  const intentRef = useRef<string | null>(null);
+  const [critic, setCritic] = useState<CriticResult | null>(null);
+  const [isCritiquing, setIsCritiquing] = useState(false);
+  const [criticError, setCriticError] = useState<string | null>(null);
+  /** 已完成的自检轮次，避免每次重播都重复检查 */
+  const criticDoneRef = useRef(0);
+
   /** 拖动开始前的画布快照，松手时用来记一条撤销 */
   const seekSnapshotRef = useRef<ExcalidrawElement[] | null>(null);
 
@@ -472,8 +487,44 @@ export const useFramePlayback = ({
     };
   }, [getPlayer, host, openBatch]);
 
+  /**
+   * 让模型检查刚画完的图。
+   * 只报告问题，不自动修改：用户看到问题描述后决定是否让 AI 修。
+   * 失败时静默记录，不打断绘制流程。
+   */
+  const runCritic = useCallback(async () => {
+    if (isCritiquing) return;
+    setIsCritiquing(true);
+    setCriticError(null);
+    try {
+      const elements = useCanvasStore.getState().getNonDeletedElements();
+      const shot = await snapshotCanvas(elements);
+      if (!shot) {
+        setCriticError('画布还是空的，没有可检查的内容');
+        return;
+      }
+      const result = await runVisualCritic({
+        imageDataURL: shot.dataURL,
+        elements,
+        intent: intentRef.current ?? undefined,
+      });
+      setCritic(result);
+      criticDoneRef.current += 1;
+    } catch (error) {
+      setCriticError(
+        error instanceof Error ? error.message : '自检失败，请稍后再试',
+      );
+    } finally {
+      setIsCritiquing(false);
+    }
+  }, [isCritiquing]);
+
   return {
     player: getPlayer(),
+    critic,
+    isCritiquing,
+    criticError,
+    runCritic,
     /** 可重画：已经有需求，且当前没有在生成中 */
     canRegenerate: !!lastPrompt && !isLoading,
     lastPrompt,
