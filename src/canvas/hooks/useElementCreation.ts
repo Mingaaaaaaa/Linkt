@@ -83,6 +83,12 @@ export const useElementCreation = (
     if (!currentCreatingElement) return;
 
     const { startX, startY, elementId } = currentCreatingElement;
+    // 记录真实松手位置，供箭头吸附等需要精确终点的场景使用
+    setCreatingElement((prev) =>
+      prev && prev.elementId === elementId
+        ? { ...prev, endX: sceneCoords.x, endY: sceneCoords.y }
+        : prev,
+    );
 
     // 计算新的宽度和高度
     let width = sceneCoords.x - startX;

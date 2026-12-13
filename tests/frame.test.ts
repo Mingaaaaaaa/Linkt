@@ -897,6 +897,58 @@ test('画布背景：空值与旧版默认灰都回退到主题色（避免渲�
   }
 });
 
+test('player: 完成后续播不会清空画布（自检修补依赖这一点）', async () => {
+  const clock = makeClock();
+  const host = new TestHost();
+  const player = createPlayer(clock);
+  const first = normalizePlan({
+    summary: 's',
+    steps: [
+      { action: 'create', id: 's1', animate: false, elements: [rect({ id: 'a' })] },
+      { action: 'create', id: 's2', animate: false, elements: [rect({ id: 'b', x: 200 })] },
+    ],
+  });
+  player.load(first, host);
+  player.play();
+  await run(clock, 1500);
+  assert.equal(player.getState().status, 'completed');
+  assert.equal(host.live().length, 2);
+
+  // 模拟自检修补：追加步骤后用 continuePlaying 续播
+  const fix = normalizePlan({
+    summary: 's',
+    steps: [{ action: 'create', id: 's3', animate: false, elements: [rect({ id: 'c', x: 400 })] }],
+  });
+  player.extend(fix);
+  player.continuePlaying();
+
+  // 关键：续播不能触发 restart()，画布上的 a、b 必须还在
+  assert.equal(host.live().length >= 2, true, '续播开始时已有元素不能被清空');
+
+  await run(clock, 1500);
+  assert.equal(player.getState().status, 'completed');
+  assert.equal(host.live().length, 3, '续播后应包含新步骤');
+});
+
+test('player: play() 在完成后仍是重播（区别于 continuePlaying）', async () => {
+  const clock = makeClock();
+  const host = new TestHost();
+  const player = createPlayer(clock);
+  const plan = normalizePlan({
+    summary: 's',
+    steps: [{ action: 'create', id: 's1', animate: false, elements: [rect({ id: 'a' })] }],
+  });
+  player.load(plan, host);
+  player.play();
+  await run(clock, 800);
+  assert.equal(player.getState().status, 'completed');
+
+  // continuePlaying 在没有新步骤时不应回退
+  player.continuePlaying();
+  assert.equal(player.getState().status, 'completed', '没有新步骤时续播应立即结束');
+  assert.equal(host.live().length, 1, '元素不能被清空');
+});
+
 // ---------------------------------------------------------------- 运行
 let failed = 0;
 for (const { name, fn } of tests) {

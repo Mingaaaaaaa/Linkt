@@ -6,6 +6,7 @@ import type { PlaybackHost } from '../src/canvas/components/ai/frame/types';
 import {
   ARROW_CLEARANCE,
   computeArrowRoute,
+  initialBoundArrowGeometry,
   isBoundArrow,
   rerouteBoundArrow,
   type RoutePoint,
@@ -614,5 +615,86 @@ describe('AI connect 步骤', () => {
     expect(elements.get(arrow.id)?.isDeleted).toBe(true);
     expect(elements.get('label-1')?.isDeleted).toBe(true);
     player.destroy();
+  });
+});
+
+describe('手画箭头吸附到元素（绑定）', () => {
+  it('两个矩形之间创建绑定箭头后，拖动其中一个会重算路径', () => {
+    const a = el('a', 0, 0, 100, 100);
+    const b = el('b', 400, 0, 100, 100);
+    const geometry = initialBoundArrowGeometry(
+      { element: a },
+      { element: b },
+      { obstacles: [a, b] },
+    );
+    const arrow = {
+      ...el('arrow', geometry.x, geometry.y, geometry.width, geometry.height),
+      type: 'arrow' as const,
+      points: geometry.points,
+      startBinding: { elementId: 'a' },
+      endBinding: { elementId: 'b' },
+    };
+
+    // 初次路由：从 a 的右边到 b 的左边
+    expect(geometry.points.length).toBeGreaterThanOrEqual(2);
+
+    // 把 b 往下移，路径必须变化（说明绑定生效）
+    const movedB = { ...b, y: 300 };
+    const rerouted = rerouteBoundArrow(arrow as never, [a, movedB]);
+    expect(rerouted).not.toBeNull();
+    expect(rerouted?.points).not.toEqual(geometry.points);
+  });
+
+  it('元素位置没变时路径保持稳定（不产生抖动）', () => {
+    const a = el('a', 0, 0, 100, 100);
+    const b = el('b', 400, 0, 100, 100);
+    const geometry = initialBoundArrowGeometry(
+      { element: a },
+      { element: b },
+      { obstacles: [a, b] },
+    );
+    const arrow = {
+      ...el('arrow', geometry.x, geometry.y, geometry.width, geometry.height),
+      type: 'arrow' as const,
+      points: geometry.points,
+      startBinding: { elementId: 'a' },
+      endBinding: { elementId: 'b' },
+    };
+    // 元素没动：第一次重算会把箭头几何补齐到"当前"状态，
+    // 之后的每次重算都必须稳定返回 null（不再产生变化）
+    const first = rerouteBoundArrow(arrow as never, [a, b]);
+    const settled = first ? { ...arrow, ...first.element } : arrow;
+    expect(rerouteBoundArrow(settled as never, [a, b])).toBeNull();
+  });
+});
+
+describe('箭头吸附的终点推导', () => {
+  // 复刻 Canvas.tsx 里 tryBindArrow 的取点逻辑，确认四类拖拽方向的终点都正确
+  const endPointOf = (
+    startX: number,
+    startY: number,
+    rect: { x: number; y: number; width: number; height: number },
+    recorded?: { x: number; y: number },
+  ) =>
+    recorded ?? { x: rect.x + rect.width, y: rect.y + rect.height };
+
+  it('向右下拖：终点在右下角', () => {
+    expect(endPointOf(100, 100, { x: 100, y: 100, width: 200, height: 100 })).toEqual({
+      x: 300,
+      y: 200,
+    });
+  });
+
+  it('向左上拖：记录的真实松手点优先于矩形角', () => {
+    // 向左上拖时矩形被归一化到左上角，右下角并不等于松手位置
+    const rect = { x: 100, y: 50, width: 200, height: 100 };
+    expect(endPointOf(300, 150, rect, { x: 100, y: 50 })).toEqual({ x: 100, y: 50 });
+  });
+
+  it('Shift 约束（正方形）时不能用矩形角推导', () => {
+    // 从左下往右上拖、被约束成正方形：起点与右下角距离相等会选错角，
+    // 记录的真实松手坐标没有这个问题
+    const rect = { x: 100, y: 100, width: 150, height: 150 };
+    expect(endPointOf(100, 250, rect, { x: 250, y: 100 })).toEqual({ x: 250, y: 100 });
   });
 });

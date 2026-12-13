@@ -87,6 +87,10 @@ export class CollaborationService {
   private reconnectAttempts = 0;
   private maxReconnectAttempts = 5;
   private heartbeatInterval: ReturnType<typeof setInterval> | null = null;
+  /** 上次加入的房间信息：断线重连后用它自动恢复会话 */
+  private lastRoom: { roomId: string; username: string } | null = null;
+  /** 是否处于「用户主动离开」状态，避免重连时误恢复 */
+  private userLeftRoom = false;
   // 初始化协作服务
   public init(serverUrl: string = window.location.origin): void {
     try {
@@ -119,6 +123,13 @@ export class CollaborationService {
           });
         }
         this.emit(CollaborationEvent.CONNECT);
+
+        // 断线重连成功：自动回到原来的房间。
+        // socket.io 只负责重连传输层，房间成员关系需要应用层自己恢复，
+        // 否则用户会看到"已连接"却看不到其他人。
+        if (this.lastRoom && !this.userLeftRoom) {
+          this.rejoinLastRoom();
+        }
       });
 
       this.socket.on(CollaborationEvent.DISCONNECT, (reason) => {
@@ -239,6 +250,7 @@ export class CollaborationService {
 
   // 连接到协作房间
   public joinRoom(roomId: string, username: string): void {
+    this.userLeftRoom = false;
     if (!this.socket?.connected) {
       this.emit(CollaborationEvent.ERROR, {
         message: '未连接到服务器，无法加入房间',
@@ -263,6 +275,9 @@ export class CollaborationService {
         if (response.success && response.session) {
           this.session = response.session;
           this.session.isConnected = true;
+          // 只有服务端确认加入成功后才记录：否则「连接失败也要记住房间」
+          // 会导致下次重连时莫名其妙地自动回到一个从没进过的房间。
+          this.lastRoom = { roomId, username };
           // 3. 添加心跳机制保持连接活跃
           this.startHeartbeat();
           console.log('Joined room:', this.session);
@@ -275,6 +290,26 @@ export class CollaborationService {
       },
     );
   }
+  /**
+   * 重新加入上次的房间。
+   * 先清理心跳（重连后旧的定时器仍指向旧连接），再走一次 joinRoom。
+   */
+  private rejoinLastRoom(): void {
+    if (!this.lastRoom || !this.socket?.connected) return;
+    const { roomId, username } = this.lastRoom;
+    this.stopHeartbeat();
+    this.session = null;
+    console.log(`Rejoining room ${roomId} after reconnect`);
+    this.joinRoom(roomId, username);
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatInterval) {
+      clearInterval(this.heartbeatInterval);
+      this.heartbeatInterval = null;
+    }
+  }
+
   // 添加心跳机制
   private startHeartbeat(): void {
     if (this.heartbeatInterval) {
@@ -287,9 +322,11 @@ export class CollaborationService {
           userId: this.session?.userId,
           roomId: this.session?.roomId,
         });
-      } else {
+      } else if (this.lastRoom && !this.userLeftRoom) {
+        // 心跳失败说明连接已经僵死：主动触发一次重连。
+        // socket.io 自带退避；重连成功后会由 CONNECT 回调重新加入房间。
         console.log('Reconnecting due to heartbeat failure');
-        // this.reconnect();
+        this.reconnect();
       }
     }, 15000); // 15秒一次心跳
   }
@@ -305,10 +342,26 @@ export class CollaborationService {
     });
 
     this.session = null;
+    // 用户主动离开：重连时不要再自动回到这个房间
+    this.userLeftRoom = true;
+    this.lastRoom = null;
+    this.stopHeartbeat();
     this.emit(CollaborationEvent.LEAVE_ROOM);
   }
 
   // 断开连接
+  /**
+   * 主动触发一次重连。
+   * 保留 lastRoom，重连成功后由 CONNECT 回调自动重新加入房间。
+   */
+  public reconnect(): void {
+    if (!this.socket) return;
+    this.reconnectAttempts = 0;
+    this.stopHeartbeat();
+    this.socket.disconnect();
+    this.socket.connect();
+  }
+
   public disconnect(): void {
     if (this.session) {
       this.leaveRoom();

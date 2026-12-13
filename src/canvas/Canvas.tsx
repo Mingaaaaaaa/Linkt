@@ -32,6 +32,7 @@ import {
   ZoomControl,
   zoomByShortcut,
 } from './components/ZoomControl';
+import { initialBoundArrowGeometry, isBindable } from './core/arrowRouting';
 import { createText } from './ElementUtils';
 import {
   useCanvasGestures,
@@ -57,6 +58,23 @@ import { getScenePointerCoords } from './utils/coordinateUtils';
 /** 新建文本元素时的默认尺寸，避免出现 0 宽高导致无法点击 */
 const DEFAULT_TEXT_WIDTH = 160;
 const DEFAULT_TEXT_HEIGHT = 28;
+
+/** 箭头端点距离元素边界小于该值（场景坐标）时吸附 */
+const BIND_TOLERANCE = 24;
+
+/** 点到元素外接盒的距离（点在内部时为 0） */
+const distanceToElement = (
+  point: { x: number; y: number },
+  el: ExcalidrawElement,
+): number => {
+  const x1 = Math.min(el.x, el.x + el.width);
+  const x2 = Math.max(el.x, el.x + el.width);
+  const y1 = Math.min(el.y, el.y + el.height);
+  const y2 = Math.max(el.y, el.y + el.height);
+  const dx = Math.max(x1 - point.x, 0, point.x - x2);
+  const dy = Math.max(y1 - point.y, 0, point.y - y2);
+  return Math.hypot(dx, dy);
+};
 
 /** 拖拽距离小于该值视为单击（屏幕像素） */
 const CLICK_SLOP = 3;
@@ -1191,8 +1209,72 @@ export const Canvas: React.FC<CanvasProps> = ({
       useCanvasStore.getState().updateElementQuiet(created.elementId, defaults);
     }
 
+    // 箭头：两端若落在可绑定元素上，自动吸附为「绑定箭头」。
+    // 用长度判断而不是 dragged：纯水平/竖直的箭头 height 或 width 接近 0，
+    // 但仍然是有效箭头，应该允许吸附。
+    const arrowLongEnough =
+      Math.hypot(element.width, element.height) > CLICK_SLOP * 2;
+    if (element.type === 'arrow' && arrowLongEnough) {
+      tryBindArrow(created, element);
+    }
+
     // 保持当前工具，方便连续绘制（与常见白板一致）；按 Esc 或 V 可回到选择工具
     setSelectedElementIds({ [created.elementId]: true });
+  };
+
+  /**
+   * 手画箭头吸附：起点/终点落在元素的边界容差内时，绑定到该元素。
+   *
+   * 绑定后箭头会随元素移动自动重算路径（见 Scene 里的重算逻辑），
+   * 并在两个元素之间走正交避障路线——和 AI 的 connect 是同一套机制。
+   */
+  const tryBindArrow = (created: CreatingElement, arrow: ExcalidrawElement) => {
+    const store = useCanvasStore.getState();
+    const others = store
+      .getNonDeletedElements()
+      .filter((el) => el.id !== created.elementId && isBindable(el));
+    if (others.length === 0) return;
+
+    // 起点用按下位置；终点用记录下来的真实松手位置。
+    // 不能由矩形角推导：负宽高会被归一化，Shift 约束时还会改变宽高比。
+    const from = { x: created.startX, y: created.startY };
+    const to =
+      created.endX !== undefined && created.endY !== undefined
+        ? { x: created.endX, y: created.endY }
+        : { x: arrow.x + arrow.width, y: arrow.y + arrow.height };
+
+    // 取离该点最近、且在容差内的元素
+    const pick = (point: { x: number; y: number }) => {
+      let best: ExcalidrawElement | null = null;
+      let bestGap = BIND_TOLERANCE;
+      for (const el of others) {
+        const gap = distanceToElement(point, el);
+        if (gap <= bestGap) {
+          bestGap = gap;
+          best = el;
+        }
+      }
+      return best;
+    };
+
+    const startEl = pick(from);
+    const endEl = pick(to);
+    // 两端都要吸附到元素才绑定：只吸附一端的话几何意义不明确，
+    // 保持普通箭头（用户仍可用「连接」语义交给 AI）
+    if (!startEl || !endEl || startEl.id === endEl.id) return;
+
+    const geometry = initialBoundArrowGeometry(
+      { element: startEl },
+      { element: endEl },
+      { obstacles: store.getNonDeletedElements() },
+    );
+    // 用协作版本更新，让其他人的画布同步看到吸附结果；
+    // 这仍是一次创建操作的一部分（历史记录由创建批次覆盖），不会多出撤销点。
+    handleUpdateElementWithCollaboration(created.elementId, {
+      ...geometry,
+      startBinding: { elementId: startEl.id },
+      endBinding: { elementId: endEl.id },
+    } as Partial<ExcalidrawElement>);
   };
 
   /** 用文本工具点击画布：创建文字元素并立即进入编辑 */

@@ -354,6 +354,10 @@ export const useFramePlayback = ({
   const intentRef = useRef<string | null>(null);
   const [critic, setCritic] = useState<CriticResult | null>(null);
   const [isCritiquing, setIsCritiquing] = useState(false);
+  /** 同步锁：useState 在同一个事件循环里读不到最新值，连点会穿透 */
+  const critiquingRef = useRef(false);
+  /** 每次运行一个 id，卸载/取消时用它作废在途请求 */
+  const criticRunIdRef = useRef(0);
   const [criticError, setCriticError] = useState<string | null>(null);
   /** 已完成的自检轮次，避免每次重播都重复检查 */
   const criticDoneRef = useRef(0);
@@ -499,7 +503,7 @@ export const useFramePlayback = ({
    * 用户能看见 AI 在自我修正，这正是逐帧架构的价值。
    */
   const applyFixes = useCallback(
-    async (result: CriticResult) => {
+    async (result: CriticResult, signal?: AbortSignal) => {
       const player = getPlayer();
       const issues = result.issues.filter((issue) => issue.fix);
       if (issues.length === 0) return;
@@ -515,21 +519,54 @@ export const useFramePlayback = ({
         prompt: instruction,
         elements: useCanvasStore.getState().getNonDeletedElements(),
       });
-
+      // 生成期间用户可能已经取消/关闭：不要再动播放器
+      if (signal?.aborted) return;
       if (plan.steps.length === 0) return;
-      // 接在现有计划后面继续播放，保持进度条连续
+
+      // 接在现有计划后面「续播」，绝不调 play()：
+      // play() 在完成后会 restart()，把画布撤销回起点重播，等于清空用户的作品。
       player.extend(plan);
-      if (player.getState().status !== 'playing') player.play();
+      player.continuePlaying();
+
+      // 等待这段修复播完。所有出口都清理定时器：
+      // 完成 / 出错 / 被用户暂停接管 / 取消 / 超时
       await new Promise<void>((resolve) => {
-        const check = () => {
+        const timeoutMs = 180_000;
+        const startedAt = Date.now();
+        let wasPlaying = false;
+        const timer = setInterval(() => {
+          if (signal?.aborted) {
+            clearInterval(timer);
+            resolve();
+            return;
+          }
           const status = player.getState().status;
-          if (status === 'completed' || status === 'error') resolve();
-          else setTimeout(check, 200);
-        };
-        check();
+          if (status === 'playing') wasPlaying = true;
+          // paused 有两种：用户主动暂停（当接管处理）与流式等待（继续等）
+          const userPaused = status === 'paused' && wasPlaying;
+          const done =
+            status === 'completed' ||
+            status === 'error' ||
+            status === 'idle' ||
+            userPaused ||
+            Date.now() - startedAt > timeoutMs;
+          if (done) {
+            clearInterval(timer);
+            resolve();
+          }
+        }, 200);
       });
     },
     [getPlayer],
+  );
+
+  // 卸载时作废所有在途自检：避免在已切换的画板上继续写 store
+  useEffect(
+    () => () => {
+      criticRunIdRef.current += 1;
+      critiquingRef.current = false;
+    },
+    [],
   );
 
   /** 自检最多跑几轮（可在后面接读取配置，目前先固定 3 轮） */
@@ -544,46 +581,61 @@ export const useFramePlayback = ({
    */
   const runCritic = useCallback(
     async (options: { autoFix?: boolean } = {}) => {
-      if (isCritiquing) return;
+      // 同步锁：拦住在同一次渲染里连续点击
+      if (critiquingRef.current) return;
+      critiquingRef.current = true;
+      const runId = ++criticRunIdRef.current;
+      const stillCurrent = () => criticRunIdRef.current === runId;
+
       setIsCritiquing(true);
       setCriticError(null);
       setCritic(null);
       try {
         const rounds = options.autoFix ? maxRounds : 1;
-        let last: CriticResult | null = null;
-
         for (let round = 1; round <= rounds; round++) {
+          if (!stillCurrent()) return;
           const elements = useCanvasStore.getState().getNonDeletedElements();
           const shot = await snapshotCanvas(elements);
+          if (!stillCurrent()) return;
           if (!shot) {
             setCriticError('画布还是空的，没有可检查的内容');
             return;
           }
 
-          last = await runVisualCritic({
+          const result = await runVisualCritic({
             imageDataURL: shot.dataURL,
             elements,
             intent: intentRef.current ?? undefined,
           });
-          setCritic(last);
+          if (!stillCurrent()) return;
+          setCritic(result);
 
-          // 没问题、或只跑一轮、或用完轮次：结束
-          if (last.acceptable || !options.autoFix || round === rounds) break;
-          if (last.issues.length === 0) break;
+          if (result.acceptable || !options.autoFix || round === rounds) break;
+          if (result.issues.length === 0) break;
 
-          // 把问题转成一种"修改"步骤播放出来，用户能看到 AI 自己改
-          await applyFixes(last);
+          // 把问题转成修复步骤续播出来；中途取消会立刻返回
+          await applyFixes(result, {
+            get aborted() {
+              return !stillCurrent();
+            },
+          } as AbortSignal);
         }
-        criticDoneRef.current += 1;
+        if (stillCurrent()) criticDoneRef.current += 1;
       } catch (error) {
-        setCriticError(
-          error instanceof Error ? error.message : '自检失败，请稍后再试',
-        );
+        if (stillCurrent()) {
+          setCriticError(
+            error instanceof Error ? error.message : '自检失败，请稍后再试',
+          );
+        }
       } finally {
-        setIsCritiquing(false);
+        // 只有仍是当前运行才复位，避免旧运行把新的锁打开
+        if (stillCurrent()) {
+          critiquingRef.current = false;
+          setIsCritiquing(false);
+        }
       }
     },
-    [isCritiquing, applyFixes],
+    [applyFixes],
   );
 
   return {

@@ -201,13 +201,25 @@ export class AIPlanPlayer {
   }
 
   /** 追加新到达的步骤，并在等待中则继续播放 */
+  /**
+   * 追加步骤到当前计划末尾。
+   *
+   * 注意是**追加**而不是替换：流式生成与自检修补都会用到它，
+   * 替换会把已经播过的步骤丢掉，导致 currentIndex 越界、后续步骤不播放。
+   */
   extend(plan: AIDrawPlan) {
     const current = this.plan;
     if (!current) {
       this.plan = plan;
       return;
     }
-    this.plan = { ...plan, summary: plan.summary || current.summary };
+    const existingIds = new Set(current.steps.map((step) => step.id));
+    const added = plan.steps.filter((step) => !existingIds.has(step.id));
+    this.plan = {
+      ...current,
+      summary: plan.summary || current.summary,
+      steps: [...current.steps, ...added],
+    };
     this.emit({ total: this.plan.steps.length });
     this.resumeIfWaiting();
   }
@@ -257,6 +269,21 @@ export class AIPlanPlayer {
       return;
     }
     this.emit({ status: 'playing', error: undefined });
+    this.advance();
+  }
+
+  /**
+   * 续播：从当前进度继续，**绝不回退已画内容**。
+   *
+   * 与 `play()` 的区别：完成后追加新步骤（例如自检修补）时要走这里，
+   * `play()` 会把画布撤销到起点重播，那在追加修复的场景里是灾难性的。
+   */
+  continuePlaying() {
+    if (!this.plan || !this.host) return;
+    if (this.state.status === 'playing' || this.state.status === 'error')
+      return;
+    this.stepOnce = false;
+    this.emit({ status: 'playing', error: undefined, awaitingMore: false });
     this.advance();
   }
 

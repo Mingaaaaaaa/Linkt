@@ -132,6 +132,7 @@ export const isBoundArrow = (el: ExcalidrawElement): boolean =>
   el.type === 'arrow' && (el.startBinding != null || el.endBinding != null);
 
 /** 能否作为绑定目标：可见、几何合法、非箭头（矩形/菱形/椭圆/文字/图片都行） */
+/** 能否作为箭头的绑定目标：除箭头本身以外的可见、几何有效的元素 */
 export const isBindable = (el: ExcalidrawElement) =>
   el.type !== 'arrow' && !isHiddenOrDeleted(el) && isValidBox(el);
 

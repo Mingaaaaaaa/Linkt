@@ -39,6 +39,13 @@ export interface CreatingElement {
   startX: number;
   startY: number;
   elementId: string;
+  /**
+   * 最近一次拖拽到的场景坐标（松手位置）。
+   * 元素矩形的对角不一定等于用户松手点（负宽高会被归一化），
+   * 需要真实终点时（例如箭头吸附）应使用它。
+   */
+  endX?: number;
+  endY?: number;
 }
 
 // 平移状态类型

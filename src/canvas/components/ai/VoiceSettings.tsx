@@ -62,6 +62,7 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
     return unsubscribe;
   }, []);
 
+  // 只在影响可用性的字段变化时重新检测，避免每次输入都重建引擎对象
   const availability = useMemo(() => checkAllEngines(config), [config]);
 
   const update = (next: Partial<VoiceConfig>) => {

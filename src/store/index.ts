@@ -281,7 +281,11 @@ export const useCanvasStore = create<CanvasStore>()(
 
       addElement: (element: ExcalidrawElement) => {
         const state = get();
-        const undoStack = snapshot(state);
+        // 正在录制某个操作（beginHistoryBatch）时不再单独压栈，
+        // 否则一次拖拽会留下多个撤销点。
+        const undoStack = state.isCurrentlyRecording
+          ? state.undoStack
+          : snapshot(state);
         const { scene } = state;
         const before = scene.getElements();
         scene.addElement({
@@ -335,7 +339,9 @@ export const useCanvasStore = create<CanvasStore>()(
 
       deleteElement: (elementId: string) => {
         const state = get();
-        const undoStack = snapshot(state);
+        const undoStack = state.isCurrentlyRecording
+          ? state.undoStack
+          : snapshot(state);
         const { scene } = state;
         const before = scene.getElements();
         scene.deleteElement(elementId);
