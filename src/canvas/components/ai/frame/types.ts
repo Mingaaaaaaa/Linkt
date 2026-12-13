@@ -116,6 +116,21 @@ export interface PlaybackHost {
   createId?: () => string;
   /** 将元素加入当前选区（用于高亮 AI 正在绘制的对象） */
   setFocus?: (id: string | null) => void;
+  /**
+   * 绘制完成（或停止）时调用，参数是本次涉及的元素 id。
+   * 画布据此检查内容是否都在视口内，必要时自动居中。
+   */
+  onArtworkComplete?: (elementIds: readonly string[]) => void;
+  /**
+   * 播放开始前调用，参数是计划中所有元素的预估外接盒。
+   * 画布据此在 AI 开始落笔前就把视图移到作品位置，避免「什么都看不到」。
+   */
+  onPlanBounds?: (bounds: {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  }) => void;
 }
 
 export type PlaybackStatus =

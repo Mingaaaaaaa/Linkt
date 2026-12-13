@@ -15,6 +15,7 @@ import type {
   PlaybackHost,
   PlaybackState,
 } from './types';
+import { artworkBounds, maybeCenter } from './viewport';
 
 export interface CollaborationBridge {
   isConnected: () => boolean;
@@ -143,6 +144,45 @@ export const useFramePlayback = ({
       setFocus: (id) => {
         // 高亮 AI 正在绘制的对象，帮助用户建立“是谁在画”的感知
         store().setSelectedElementIds(id ? { [id]: true } : {});
+      },
+      onPlanBounds: (bounds) => {
+        // AI 落笔前先把视图对准作品，避免用户对着空画布等半天
+        const state = store();
+        const viewport = { width: state.width, height: state.height };
+        if (!viewport.width || !viewport.height) return;
+        const next = maybeCenter(
+          bounds,
+          {
+            scrollX: state.scrollX,
+            scrollY: state.scrollY,
+            zoom: state.zoom.value,
+          },
+          viewport,
+        );
+        if (next) state.setScrollPosition(next.scrollX, next.scrollY);
+      },
+      onArtworkComplete: (ids) => {
+        // 画完检查可见性：模型给的坐标可能落在视口外，
+        // 用户会看到"什么都没发生"。这里把作品居中到视口内。
+        const state = store();
+        const viewport = { width: state.width, height: state.height };
+        if (!viewport.width || !viewport.height) return;
+        const drawn = ids
+          .map((id) => state.scene.getElementById(id))
+          .filter((el): el is ExcalidrawElement => !!el);
+        const bounds = artworkBounds(drawn);
+        const next = maybeCenter(
+          bounds,
+          {
+            scrollX: state.scrollX,
+            scrollY: state.scrollY,
+            zoom: state.zoom.value,
+          },
+          viewport,
+        );
+        if (next) {
+          state.setScrollPosition(next.scrollX, next.scrollY);
+        }
       },
     };
   }, []);

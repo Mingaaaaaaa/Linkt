@@ -268,8 +268,20 @@ export class AIPlanPlayer {
       this.restart();
       return;
     }
+    // 首次开始播放前，把视图对准作品位置
+    this.ensurePlanVisible();
     this.emit({ status: 'playing', error: undefined });
     this.advance();
+  }
+
+  /**
+   * 规划范围通知画布：如果作品不在视口内，先移过去。
+   * 只在没有 pending、也没有已执行步骤时触发，避免中途打断用户。
+   */
+  private ensurePlanVisible() {
+    if (this.pending || this.executed.length > 0) return;
+    const bounds = this.planBounds();
+    if (bounds) this.host?.onPlanBounds?.(bounds);
   }
 
   /**
@@ -690,6 +702,40 @@ export class AIPlanPlayer {
       .slice(0, 3)
       .join('、');
     return names ? `${action}${names}` : action;
+  }
+
+  /**
+   * 估算整份计划会占用的范围（只考虑 create 步骤里的元素）。
+   * 在开始播放前用它把视图对准作品位置。
+   */
+  private planBounds(): {
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+  } | null {
+    if (!this.plan) return null;
+    let x1 = Infinity;
+    let y1 = Infinity;
+    let x2 = -Infinity;
+    let y2 = -Infinity;
+    let found = false;
+    for (const step of this.plan.steps) {
+      if (step.action !== 'create') continue;
+      for (const template of step.elements ?? []) {
+        const x = Number(template.x);
+        const y = Number(template.y);
+        const w = Number(template.width ?? 0);
+        const h = Number(template.height ?? 0);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        found = true;
+        x1 = Math.min(x1, x, x + w);
+        x2 = Math.max(x2, x, x + w);
+        y1 = Math.min(y1, y, y + h);
+        y2 = Math.max(y2, y, y + h);
+      }
+    }
+    return found ? { x1, y1, x2, y2 } : null;
   }
 
   private startStep(step: AIStep, index: number) {
@@ -1215,6 +1261,10 @@ export class AIPlanPlayer {
   }
 
   private finish() {
+    // 通知画布：本次绘制结束，检查内容是否都在视口内
+    if (this.sessionCreated.size > 0) {
+      this.host?.onArtworkComplete?.([...this.sessionCreated]);
+    }
     this.emit({
       status: 'completed',
       activeIndex: -1,

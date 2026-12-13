@@ -1,0 +1,117 @@
+import type { ExcalidrawElement } from '../../../types';
+
+/** 把 -0 归一成 0（避免比较与序列化时的意外差异） */
+const norm = (value: number): number => (value === 0 ? 0 : value);
+
+/** 视口（屏幕像素） */
+export interface ViewportBox {
+  width: number;
+  height: number;
+}
+
+/** 视口在场景坐标中的可见矩形 */
+export interface SceneBox {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+/** 当前视图状态 */
+export interface ViewState {
+  scrollX: number;
+  scrollY: number;
+  zoom: number;
+}
+
+/** 一组元素的场景坐标外接盒（已删除元素不计） */
+export const artworkBounds = (
+  elements: readonly ExcalidrawElement[],
+): SceneBox | null => {
+  let x1 = Infinity;
+  let y1 = Infinity;
+  let x2 = -Infinity;
+  let y2 = -Infinity;
+  let found = false;
+  for (const el of elements) {
+    if (el.isDeleted) continue;
+    found = true;
+    x1 = Math.min(x1, el.x, el.x + el.width);
+    x2 = Math.max(x2, el.x, el.x + el.width);
+    y1 = Math.min(y1, el.y, el.y + el.height);
+    y2 = Math.max(y2, el.y, el.y + el.height);
+  }
+  return found ? { x1, y1, x2, y2 } : null;
+};
+
+/**
+ * 视口覆盖的场景矩形。
+ *
+ * 渲染器是 `translate(scrollX, scrollY)` 之后 `scale(zoom)`，
+ * 所以屏幕坐标 = scroll + 场景坐标 × zoom，反解即可。
+ */
+export const visibleSceneBox = (
+  view: ViewState,
+  viewport: ViewportBox,
+): SceneBox => ({
+  x1: norm(-view.scrollX / view.zoom),
+  y1: norm(-view.scrollY / view.zoom),
+  x2: norm((viewport.width - view.scrollX) / view.zoom),
+  y2: norm((viewport.height - view.scrollY) / view.zoom),
+});
+
+/** 内容是否完全落在视口内（留一点边距，避免贴着边缘） */
+export const isFullyVisible = (
+  content: SceneBox,
+  visible: SceneBox,
+  margin = 0,
+): boolean =>
+  content.x1 >= visible.x1 + margin &&
+  content.y1 >= visible.y1 + margin &&
+  content.x2 <= visible.x2 - margin &&
+  content.y2 <= visible.y2 - margin;
+
+/**
+ * 计算让内容居中的新视图状态。
+ *
+ * 只平移、不改变缩放：缩放突然变化会让用户失去方位感。
+ * 如果内容本身就比视口大，居中后仍会超出——这时把内容的中点对齐到视口中心，
+ * 至少保证用户看到的是画面主体而不是边缘空白。
+ */
+export const centerOnContent = (
+  content: SceneBox,
+  view: ViewState,
+  viewport: ViewportBox,
+): ViewState => {
+  const centerX = (content.x1 + content.x2) / 2;
+  const centerY = (content.y1 + content.y2) / 2;
+  return {
+    ...view,
+    // 屏幕坐标 = scroll + 场景坐标 × zoom → scroll = 屏幕中心 - 内容中心 × zoom
+    scrollX: viewport.width / 2 - centerX * view.zoom,
+    scrollY: viewport.height / 2 - centerY * view.zoom,
+  };
+};
+
+/**
+ * 决定是否需要自动居中。
+ *
+ * 策略：
+ * - 内容完全可见 → 不动（用户可能正看着别的区域，不要打断）
+ * - 内容部分或全部在视口外 → 居中
+ *
+ * 返回 null 表示不需要移动。
+ */
+export const maybeCenter = (
+  content: SceneBox | null,
+  view: ViewState,
+  viewport: ViewportBox,
+  margin = 24,
+): ViewState | null => {
+  if (!content) return null;
+  // 退化情况：所有元素都是零尺寸（例如只剩一个空文本）
+  if (!Number.isFinite(content.x1) || !Number.isFinite(content.x2)) return null;
+  const visible = visibleSceneBox(view, viewport);
+  if (isFullyVisible(content, visible, margin)) return null;
+  return centerOnContent(content, view, viewport);
+};
