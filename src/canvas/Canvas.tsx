@@ -1469,12 +1469,13 @@ export const Canvas: React.FC<CanvasProps> = ({
       )}
 
       {/* 自动保存状态 */}
-      <div className="lk-save-status-wrap" data-lk-floating>
-        <SaveStatus state={saveState} savedAt={savedAt} error={saveError} />
+      {/* 底部右侧状态区：保存状态与缩放控件同排，由 flex 排布避免互相挤占 */}
+      <div className="lk-canvas-statusbar" data-lk-floating>
+        <div className="lk-save-status-wrap">
+          <SaveStatus state={saveState} savedAt={savedAt} error={saveError} />
+        </div>
+        <ZoomControl getViewport={getViewportSize} />
       </div>
-
-      {/* 缩放控件 */}
-      <ZoomControl getViewport={getViewportSize} />
 
       {/* 快捷键说明 */}
       <ShortcutHelp

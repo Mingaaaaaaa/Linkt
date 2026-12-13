@@ -12,13 +12,18 @@ interface SaveStatusProps {
   error?: string | null;
 }
 
+/**
+ * 相对时间文案。刚保存的几秒内统一显示「已保存」，
+ * 之后按分钟/小时粗粒度显示，避免「50 秒前」这种精确但无意义的读数。
+ */
 const formatAgo = (ts: number) => {
   const seconds = Math.floor((Date.now() - ts) / 1000);
-  if (seconds < 5) return '刚刚保存';
-  if (seconds < 60) return `${seconds} 秒前保存`;
+  if (seconds < 10) return '已保存';
   const minutes = Math.floor(seconds / 60);
+  if (minutes < 1) return '已保存';
   if (minutes < 60) return `${minutes} 分钟前保存`;
-  return `${Math.floor(minutes / 60)} 小时前保存`;
+  const hours = Math.floor(minutes / 60);
+  return `${hours} 小时前保存`;
 };
 
 /** 自动保存状态指示：已保存 / 保存中 / 保存失败 */
@@ -27,11 +32,11 @@ export const SaveStatus: React.FC<SaveStatusProps> = ({
   savedAt,
   error,
 }) => {
-  // 让「几秒前」随时间刷新
+  // 文案随分钟推进，每 20 秒刷新一次即可
   const [, forceTick] = useState(0);
   useEffect(() => {
     if (state !== 'saved' || !savedAt) return;
-    const timer = setInterval(() => forceTick((n) => n + 1), 10000);
+    const timer = setInterval(() => forceTick((n) => n + 1), 20000);
     return () => clearInterval(timer);
   }, [state, savedAt]);
 

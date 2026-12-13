@@ -1,10 +1,6 @@
 /* 右下角缩放控件 */
 
 .lk-zoom {
-  position: absolute;
-  right: 16px;
-  bottom: 16px;
-  z-index: var(--lk-z-canvas-control);
   display: flex;
   align-items: center;
   gap: 2px;

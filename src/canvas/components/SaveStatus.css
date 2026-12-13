@@ -43,12 +43,18 @@
   }
 }
 
-/* 底部状态栏位置：与缩放控件同一行 */
-.lk-save-status-wrap {
+/* 底部右侧状态区：保存状态 + 缩放控件 */
+.lk-canvas-statusbar {
   position: absolute;
-  right: 128px;
+  right: 16px;
   bottom: 16px;
   z-index: var(--lk-z-canvas-control);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lk-save-status-wrap {
   display: flex;
   align-items: center;
   height: 36px;
@@ -59,11 +65,12 @@
   backdrop-filter: blur(16px) saturate(1.6);
   -webkit-backdrop-filter: blur(16px) saturate(1.6);
   box-shadow: var(--lk-shadow);
+  white-space: nowrap;
 }
 
+/* 窄屏：保存状态隐藏（空间紧张时优先保留缩放） */
 @media (max-width: 640px) {
   .lk-save-status-wrap {
-    right: 16px;
-    bottom: 64px;
+    display: none;
   }
 }
