@@ -82,7 +82,7 @@ export const useElementCreation = (
   ) => {
     if (!currentCreatingElement) return;
 
-    const { startX, startY, elementId } = currentCreatingElement;
+    const { startX, startY, elementId, type } = currentCreatingElement;
     // 记录真实松手位置，供箭头吸附等需要精确终点的场景使用
     setCreatingElement((prev) =>
       prev && prev.elementId === elementId
@@ -122,13 +122,37 @@ export const useElementCreation = (
     newWidth = Math.max(newWidth, 10);
     newHeight = Math.max(newHeight, 10);
 
-    // 更新元素
-    updateElement(elementId, {
-      x: newX,
-      y: newY,
-      width: newWidth,
-      height: newHeight,
-    });
+    // 更新元素。
+    // 线/箭头必须同时写入 points：只改外接矩形的话，绘制方向会被
+    // "左上→右下 的对角线"锁死，无法做到以起点为轴 360° 任意方向。
+    const isLinear = type === 'line' || type === 'arrow';
+    updateElement(
+      elementId,
+      isLinear
+        ? {
+            x: Math.min(startX, sceneCoords.x),
+            y: Math.min(startY, sceneCoords.y),
+            width: Math.abs(width),
+            height: Math.abs(height),
+            // points 是相对元素左上角的坐标：起点 → 终点
+            points: [
+              [
+                startX - Math.min(startX, sceneCoords.x),
+                startY - Math.min(startY, sceneCoords.y),
+              ],
+              [
+                sceneCoords.x - Math.min(startX, sceneCoords.x),
+                sceneCoords.y - Math.min(startY, sceneCoords.y),
+              ],
+            ],
+          }
+        : {
+            x: newX,
+            y: newY,
+            width: newWidth,
+            height: newHeight,
+          },
+    );
 
     // 手动触发渲染，确保立即更新
     forceRender();

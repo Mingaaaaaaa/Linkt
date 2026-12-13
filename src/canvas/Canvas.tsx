@@ -1600,8 +1600,7 @@ export const Canvas: React.FC<CanvasProps> = ({
           onPause={framePlayback.pause}
           onNext={framePlayback.next}
           onSpeedChange={framePlayback.setSpeed}
-          onCheck={() => framePlayback.runCritic()}
-          onAutoFix={() => framePlayback.runCritic({ autoFix: true })}
+          onCancelCheck={framePlayback.cancelCritic}
           isChecking={framePlayback.isCritiquing}
           critic={framePlayback.critic}
           criticError={framePlayback.criticError}

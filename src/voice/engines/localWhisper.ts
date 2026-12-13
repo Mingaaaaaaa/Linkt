@@ -121,7 +121,7 @@ const loadPipeline = async (
     } catch (error) {
       throw createVoiceError(
         'unknown',
-        `无法加载本地识别库（首次使用需要联网）：${
+        `无法加载本地识别库（首次使用需要联网，且需能访问 cdn.jsdelivr.net 与 huggingface.co）：${
           error instanceof Error ? error.message : String(error)
         }`,
       );
@@ -137,21 +137,35 @@ const loadPipeline = async (
       `正在下载模型 ${modelId}（约 ${DEFAULT_LOCAL_MODEL.sizeMB}MB）…`,
     );
 
-    const pipe = await mod.pipeline('automatic-speech-recognition', modelId, {
-      dtype: 'q8',
-      progress_callback: (event: {
-        status?: string;
-        progress?: number;
-        file?: string;
-      }) => {
-        if (event.status === 'progress' && typeof event.progress === 'number') {
-          onProgress?.(
-            Math.max(0, Math.min(1, event.progress / 100)),
-            `正在下载 ${event.file ?? '模型'}… ${Math.round(event.progress)}%`,
-          );
-        }
-      },
-    });
+    let pipe: AsrPipeline;
+    try {
+      pipe = await mod.pipeline('automatic-speech-recognition', modelId, {
+        dtype: 'q8',
+        progress_callback: (event: {
+          status?: string;
+          progress?: number;
+          file?: string;
+        }) => {
+          if (
+            event.status === 'progress' &&
+            typeof event.progress === 'number'
+          ) {
+            onProgress?.(
+              Math.max(0, Math.min(1, event.progress / 100)),
+              `正在下载 ${event.file ?? '模型'}… ${Math.round(event.progress)}%`,
+            );
+          }
+        },
+      });
+    } catch (error) {
+      // 模型权重托管在 huggingface.co，国内网络常见 401/403（下载域名被拦）。
+      // 直接把原始信息带出来，否则用户只看到"没有授权"无法判断该怎么办。
+      const detail = error instanceof Error ? error.message : String(error);
+      throw createVoiceError(
+        'unknown',
+        `模型下载失败：${detail}。若提示 401/403，通常是网络无法访问 huggingface.co —— 可以改用「云端 Whisper」，或把模型换成国内可访问的镜像地址。`,
+      );
+    }
 
     onProgress?.(1, '本地模型已就绪');
     return pipe;

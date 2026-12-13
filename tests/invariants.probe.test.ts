@@ -95,11 +95,10 @@ describe("scene invariants: counterexamples found", () => {
     expect(ids(v)).toEqual(["I2.geometry", "I3.size"]);
   });
 
-  it("I6: element factories default to #ffffff, which parses but renders as a solid fill", () => {
+  it("I6: element factories default to a transparent fill (no white block on a dark canvas)", () => {
     const el: ExcalidrawElement = createRectangle(0, 0, 1, 1);
-    expect(el.backgroundColor).toBe("#ffffff");
-    // Not an invariant violation (it parses), but a rendering-semantics question:
-    // a "transparent" background is expressed as #ffffff in this codebase.
+    expect(el.backgroundColor).toBe("transparent");
+    // 透明填充不是不变量违规：元素本身仍然有效
     expect(checkInvariants([el])).toEqual([]);
   });
 

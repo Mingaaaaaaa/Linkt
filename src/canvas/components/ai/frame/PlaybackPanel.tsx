@@ -19,10 +19,8 @@ interface PlaybackPanelProps {
   onSeekCommit?: () => void;
   onCancel: () => void;
   onRollback: () => void;
-  /** 视觉自检：只检查并报告问题 */
-  onCheck?: () => void;
-  /** 视觉自检 + 自动修复（最多若干轮） */
-  onAutoFix?: () => void;
+  /** 用户打断自检：满意就停 */
+  onCancelCheck?: () => void;
   isChecking?: boolean;
   critic?: CriticResult | null;
   criticError?: string | null;
@@ -66,8 +64,7 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
   onSeekCommit,
   onCancel,
   onRollback,
-  onCheck,
-  onAutoFix,
+  onCancelCheck,
   isChecking = false,
   critic = null,
   criticError = null,
@@ -76,6 +73,8 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
   canRegenerate = false,
   onClose,
 }) => {
+  /** 自检问题详情默认收起：用户不需要看修正的每一步 */
+  const [showIssues, setShowIssues] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   /** 重画需要二次确认：重画会清掉当前这版 */
   const [confirmRegenerate, setConfirmRegenerate] = useState(false);
@@ -265,34 +264,58 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
                 <div className="aif-critic aif-critic-error">{criticError}</div>
               ) : null}
 
-              {critic ? (
-                <div className="aif-critic">
-                  <div className="aif-critic-summary">
-                    <span
-                      className={`aif-critic-badge ${
-                        critic.acceptable ? 'is-ok' : 'is-warn'
-                      }`}
+              {/* 自检状态：只给一句结论。修正过程本身不打扰用户。 */}
+              {isChecking ? (
+                <div className="aif-critic-muted">
+                  <span className="aif-spinner" aria-hidden="true" />
+                  <span>AI 正在检查画面…</span>
+                  {onCancelCheck ? (
+                    <button
+                      type="button"
+                      className="lk-btn lk-btn-ghost lk-btn-sm"
+                      onClick={onCancelCheck}
                     >
-                      {critic.acceptable ? '看起来没问题' : '发现可改进之处'}
-                    </span>
-                    {critic.summary ? <span>{critic.summary}</span> : null}
-                  </div>
-                  {critic.issues.length > 0 ? (
-                    <ul className="aif-critic-issues">
-                      {critic.issues.map((issue) => (
-                        <li
-                          key={issue.problem}
-                          className={
-                            issue.severity === 'blocker' ? 'is-blocker' : ''
-                          }
-                        >
-                          <strong>{issue.problem}</strong>
-                          {issue.fix ? <span>{issue.fix}</span> : null}
-                        </li>
-                      ))}
-                    </ul>
+                      满意了，停止
+                    </button>
                   ) : null}
                 </div>
+              ) : critic ? (
+                <div className="aif-critic-muted">
+                  <span
+                    className={`aif-critic-badge ${
+                      critic.acceptable ? 'is-ok' : 'is-warn'
+                    }`}
+                  >
+                    {critic.acceptable ? '未发现问题' : '已尝试修正'}
+                  </span>
+                  {critic.issues.length > 0 ? (
+                    <button
+                      type="button"
+                      className="aif-critic-toggle"
+                      onClick={() => setShowIssues((v) => !v)}
+                    >
+                      {showIssues
+                        ? '收起详情'
+                        : `${critic.issues.length} 处调整`}
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {showIssues && critic && critic.issues.length > 0 ? (
+                <ul className="aif-critic-issues">
+                  {critic.issues.map((issue) => (
+                    <li
+                      key={issue.problem}
+                      className={
+                        issue.severity === 'blocker' ? 'is-blocker' : ''
+                      }
+                    >
+                      <strong>{issue.problem}</strong>
+                      {issue.fix ? <span>{issue.fix}</span> : null}
+                    </li>
+                  ))}
+                </ul>
               ) : null}
 
               <div className="aif-controls aif-controls-outcome">
@@ -309,28 +332,6 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
                   </button>
                 ) : (
                   <>
-                    {onCheck && (
-                      <button
-                        type="button"
-                        className="aif-btn"
-                        onClick={onCheck}
-                        disabled={isChecking}
-                        title="让 AI 看一眼画好的图，指出哪里不对"
-                      >
-                        {isChecking ? '检查中…' : '检查效果'}
-                      </button>
-                    )}
-                    {onAutoFix && (
-                      <button
-                        type="button"
-                        className="aif-btn"
-                        onClick={onAutoFix}
-                        disabled={isChecking}
-                        title="检查并自动修正，最多 3 轮；每一轮修复都以逐帧步骤画出，可撤销"
-                      >
-                        {isChecking ? '修正中…' : '检查并修正'}
-                      </button>
-                    )}
                     <button
                       type="button"
                       className="aif-btn aif-btn-danger"

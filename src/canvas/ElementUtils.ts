@@ -25,7 +25,9 @@ export const createElement = (
     height,
     angle: 0,
     strokeColor: '#000000',
-    backgroundColor: '#ffffff',
+    // 默认不填充：暗色主题下白色实心块非常刺眼，而且用户的诉求通常是"先画个轮廓"。
+    // 需要填充时由用户或 AI 显式指定 backgroundColor。
+    backgroundColor: 'transparent',
     fillStyle: 'solid',
     strokeWidth: 1,
     roughness: 0,

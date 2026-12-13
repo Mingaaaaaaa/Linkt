@@ -610,8 +610,14 @@ export const useFramePlayback = ({
     [],
   );
 
-  /** 自检最多跑几轮（可在后面接读取配置，目前先固定 3 轮） */
-  const maxRounds = 3;
+  /**
+   * 自动修正的轮数。
+   *
+   * 每轮都要「重新调用模型生成修复计划 + 逐帧播放」，很慢。
+   * 实践上第一轮就能解决大部分问题，所以默认只跑 1 轮；
+   * 想看更多轮可以手动再点「检查并修正」。
+   */
+  const maxRounds = 1;
 
   /**
    * 让模型检查画面，并可选地自动修复。
@@ -698,9 +704,19 @@ export const useFramePlayback = ({
     void runCritic({ autoFix: true, silent: true });
   }, [state.status, getPlayer, runCritic]);
 
+  /** 用户随时可以打断修正：停止播放并结束自检 */
+  const cancelCritic = useCallback(() => {
+    criticRunIdRef.current += 1;
+    critiquingRef.current = false;
+    setIsCritiquing(false);
+    const player = getPlayer();
+    if (player.getState().status === 'playing') player.pause();
+  }, [getPlayer]);
+
   return {
     player: getPlayer(),
     critic,
+    cancelCritic,
     isCritiquing,
     criticError,
     runCritic,
