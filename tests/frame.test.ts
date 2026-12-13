@@ -973,6 +973,62 @@ test('player: 完成后 onArtworkComplete 被调用一次（用于自动自检/�
   assert.equal(completions, 1, '完成时应恰好通知一次');
 });
 
+
+test('player: 不会删除画布上原有的元素（只做新增）', async () => {
+  const clock = makeClock();
+  const host = new TestHost();
+  // 画布上已有一个旧元素
+  const existing = rect({ id: 'old', x: 500, y: 500 });
+  host.addElement(existing);
+
+  const player = createPlayer(clock);
+  const plan = normalizePlan({
+    summary: 's',
+    steps: [
+      // 模型试图删除旧元素
+      { action: 'delete', id: 'd1', animate: false, target: 'old' },
+      // 模型试图移动旧元素
+      { action: 'move', id: 'm1', animate: false, target: 'old', dx: 100, dy: 100 },
+      // 正常新增
+      { action: 'create', id: 'c1', animate: false, elements: [rect({ id: 'new' })] },
+    ],
+  });
+  player.load(plan, host);
+  player.play();
+  await run(clock, 2500);
+
+  const live = host.live();
+  assert.ok(
+    live.some((el) => el.id === 'old'),
+    '画布上原有的元素必须保留（模型不能自作主张删掉它）',
+  );
+  assert.ok(
+    live.some((el) => el.id === 'new'),
+    '新元素应该被画出来，不能被跳过逻辑卡住',
+  );
+});
+
+test('player: 可以修改本次绘制的元素（会话内更新不受限制）', async () => {
+  const clock = makeClock();
+  const host = new TestHost();
+  const player = createPlayer(clock);
+  const plan = normalizePlan({
+    summary: 's',
+    steps: [
+      { action: 'create', id: 'c1', animate: false, elements: [rect({ id: 'mine', x: 0, y: 0 })] },
+      { action: 'update', id: 'u1', animate: false, target: 'mine', changes: { backgroundColor: '#ff0000' } },
+    ],
+  });
+  player.load(plan, host);
+  player.play();
+  await run(clock, 2000);
+  assert.equal(
+    host.getElement('mine')?.backgroundColor,
+    '#ff0000',
+    '本次会话创建的元素应该可以更新',
+  );
+});
+
 // ---------------------------------------------------------------- 运行
 let failed = 0;
 for (const { name, fn } of tests) {

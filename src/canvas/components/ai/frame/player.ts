@@ -835,6 +835,33 @@ export class AIPlanPlayer {
       return;
     }
 
+    /**
+     * 护栏：**只拦截删除「不是本次绘制创建的」元素**。
+     *
+     * 用户要的是"AI 往画布上叠加新内容"，而不是让 AI 自作主张把画布上
+     * 已有的东西擦掉（"画布上已经有鸟了，我把它删了重画"——这是错的）。
+     *
+     * update / move 不拦：视觉自检的修复步骤需要调整已有的图，这是合理场景。
+     * 删除是最具破坏性的操作，不做它就没有"不可逆损失"的风险。
+     */
+    const touchesForeignElement =
+      step.action === 'delete' && !this.sessionCreated.has(targetId);
+
+    if (touchesForeignElement) {
+      // 与「目标不存在」走同一条跳过路径：必须设置 pending，
+      // 否则 stepTimer 完成后没有可收尾的步骤，播放会卡住。
+      this.pending = { step, ctx };
+      this.emit({
+        status: 'playing',
+        activeIndex: index,
+        progress: 0,
+        narration: `${narration}（这一步要改动画布上原有的内容，已跳过）`,
+        actionText,
+      });
+      this.stepTimer(320, index, startedAt);
+      return;
+    }
+
     if (step.action === 'delete') {
       host.deleteElement(targetId);
       host.broadcast?.({ type: 'delete', id: targetId });
