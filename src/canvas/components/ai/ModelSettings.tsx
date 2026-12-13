@@ -25,6 +25,7 @@ import {
   testConnection,
   upsertProvider,
 } from './config';
+import { VoiceSettings } from './VoiceSettings';
 import './ModelSettings.css';
 
 /** 编辑区草稿：新条目没有 id */
@@ -104,6 +105,8 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
   onClose,
   onSaved,
 }) => {
+  /** 当前标签页：API 提供商 / 语音输入 */
+  const [tab, setTab] = useState<'api' | 'voice'>('api');
   const [providers, setProviders] = useState<AIProvider[]>(() =>
     listProviders(),
   );
@@ -374,7 +377,7 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
     <Modal
       open={open}
       onClose={onClose}
-      title="API 提供商"
+      title="设置"
       width={680}
       icon={
         <span className="lk-modal-icon">
@@ -383,21 +386,50 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
       }
       footer={
         <>
-          <button type="button" className="lk-btn" onClick={onClose}>
-            完成
-          </button>
           <button
             type="button"
             className="lk-btn lk-btn-primary"
-            onClick={handleSave}
-            disabled={!draftComplete}
+            onClick={onClose}
           >
-            {editingId ? '保存修改' : '添加提供商'}
+            完成
           </button>
+          {tab === 'api' ? (
+            <button
+              type="button"
+              className="lk-btn lk-btn-primary"
+              onClick={handleSave}
+              disabled={!draftComplete}
+            >
+              {editingId ? '保存修改' : '添加提供商'}
+            </button>
+          ) : null}
         </>
       }
     >
-      <div className="lk-model-settings">
+      <div className="lk-settings-tabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'api'}
+          className={`lk-settings-tab ${tab === 'api' ? 'is-active' : ''}`}
+          onClick={() => setTab('api')}
+        >
+          API 提供商
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === 'voice'}
+          className={`lk-settings-tab ${tab === 'voice' ? 'is-active' : ''}`}
+          onClick={() => setTab('voice')}
+        >
+          语音输入
+        </button>
+      </div>
+
+      {tab === 'voice' ? <VoiceSettings /> : null}
+
+      <div className="lk-model-settings" hidden={tab !== 'api'}>
         <p className="lk-hint">
           可以同时配置多个服务商，每个都有自己的 Key。这里不需要选模型——
           画图时会从所有已配置的模型里挑。配置只保存在本机浏览器。

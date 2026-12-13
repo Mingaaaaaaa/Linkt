@@ -492,32 +492,99 @@ export const useFramePlayback = ({
    * 只报告问题，不自动修改：用户看到问题描述后决定是否让 AI 修。
    * 失败时静默记录，不打断绘制流程。
    */
-  const runCritic = useCallback(async () => {
-    if (isCritiquing) return;
-    setIsCritiquing(true);
-    setCriticError(null);
-    try {
-      const elements = useCanvasStore.getState().getNonDeletedElements();
-      const shot = await snapshotCanvas(elements);
-      if (!shot) {
-        setCriticError('画布还是空的，没有可检查的内容');
-        return;
-      }
-      const result = await runVisualCritic({
-        imageDataURL: shot.dataURL,
-        elements,
-        intent: intentRef.current ?? undefined,
+  /**
+   * 把自检发现的问题转成一段新的绘图计划并播放。
+   *
+   * 不直接改画布：走播放器意味着这些"修复"也会逐帧画出来、能撤销、能回看——
+   * 用户能看见 AI 在自我修正，这正是逐帧架构的价值。
+   */
+  const applyFixes = useCallback(
+    async (result: CriticResult) => {
+      const player = getPlayer();
+      const issues = result.issues.filter((issue) => issue.fix);
+      if (issues.length === 0) return;
+
+      const instruction = [
+        '请修正下面这些问题，只在必要时改动画布上的元素：',
+        ...issues.map(
+          (issue, i) => `${i + 1}. ${issue.problem} → ${issue.fix}`,
+        ),
+      ].join('\n');
+
+      const plan = await generateDrawPlan({
+        prompt: instruction,
+        elements: useCanvasStore.getState().getNonDeletedElements(),
       });
-      setCritic(result);
-      criticDoneRef.current += 1;
-    } catch (error) {
-      setCriticError(
-        error instanceof Error ? error.message : '自检失败，请稍后再试',
-      );
-    } finally {
-      setIsCritiquing(false);
-    }
-  }, [isCritiquing]);
+
+      if (plan.steps.length === 0) return;
+      // 接在现有计划后面继续播放，保持进度条连续
+      player.extend(plan);
+      if (player.getState().status !== 'playing') player.play();
+      await new Promise<void>((resolve) => {
+        const check = () => {
+          const status = player.getState().status;
+          if (status === 'completed' || status === 'error') resolve();
+          else setTimeout(check, 200);
+        };
+        check();
+      });
+    },
+    [getPlayer],
+  );
+
+  /** 自检最多跑几轮（可在后面接读取配置，目前先固定 3 轮） */
+  const maxRounds = 3;
+
+  /**
+   * 让模型检查画面，并可选地自动修复。
+   *
+   * 单轮：只报告问题。
+   * 多轮（autoFix）：每轮把问题转成新的绘图步骤追加播放，然后重新截图检查，
+   * 直到模型认为没问题或用完轮次。所有修复都走播放器，因此可撤销、可回看。
+   */
+  const runCritic = useCallback(
+    async (options: { autoFix?: boolean } = {}) => {
+      if (isCritiquing) return;
+      setIsCritiquing(true);
+      setCriticError(null);
+      setCritic(null);
+      try {
+        const rounds = options.autoFix ? maxRounds : 1;
+        let last: CriticResult | null = null;
+
+        for (let round = 1; round <= rounds; round++) {
+          const elements = useCanvasStore.getState().getNonDeletedElements();
+          const shot = await snapshotCanvas(elements);
+          if (!shot) {
+            setCriticError('画布还是空的，没有可检查的内容');
+            return;
+          }
+
+          last = await runVisualCritic({
+            imageDataURL: shot.dataURL,
+            elements,
+            intent: intentRef.current ?? undefined,
+          });
+          setCritic(last);
+
+          // 没问题、或只跑一轮、或用完轮次：结束
+          if (last.acceptable || !options.autoFix || round === rounds) break;
+          if (last.issues.length === 0) break;
+
+          // 把问题转成一种"修改"步骤播放出来，用户能看到 AI 自己改
+          await applyFixes(last);
+        }
+        criticDoneRef.current += 1;
+      } catch (error) {
+        setCriticError(
+          error instanceof Error ? error.message : '自检失败，请稍后再试',
+        );
+      } finally {
+        setIsCritiquing(false);
+      }
+    },
+    [isCritiquing, applyFixes],
+  );
 
   return {
     player: getPlayer(),

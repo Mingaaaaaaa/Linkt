@@ -19,8 +19,10 @@ interface PlaybackPanelProps {
   onSeekCommit?: () => void;
   onCancel: () => void;
   onRollback: () => void;
-  /** 视觉自检：检查画完的结果 */
+  /** 视觉自检：只检查并报告问题 */
   onCheck?: () => void;
+  /** 视觉自检 + 自动修复（最多若干轮） */
+  onAutoFix?: () => void;
   isChecking?: boolean;
   critic?: CriticResult | null;
   criticError?: string | null;
@@ -65,6 +67,7 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
   onCancel,
   onRollback,
   onCheck,
+  onAutoFix,
   isChecking = false,
   critic = null,
   criticError = null,
@@ -315,6 +318,17 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
                         title="让 AI 看一眼画好的图，指出哪里不对"
                       >
                         {isChecking ? '检查中…' : '检查效果'}
+                      </button>
+                    )}
+                    {onAutoFix && (
+                      <button
+                        type="button"
+                        className="aif-btn"
+                        onClick={onAutoFix}
+                        disabled={isChecking}
+                        title="检查并自动修正，最多 3 轮；每一轮修复都以逐帧步骤画出，可撤销"
+                      >
+                        {isChecking ? '修正中…' : '检查并修正'}
                       </button>
                     )}
                     <button

@@ -260,3 +260,34 @@
     align-self: flex-end;
   }
 }
+
+/* 设置弹窗的标签栏 */
+.lk-settings-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 16px;
+  padding: 3px;
+  border-radius: var(--lk-radius-sm);
+  background: var(--lk-surface-muted);
+}
+
+.lk-settings-tab {
+  flex: 1;
+  padding: 7px 12px;
+  border: none;
+  border-radius: var(--lk-radius-sm);
+  background: transparent;
+  color: var(--lk-text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    background-color var(--lk-duration) var(--lk-ease),
+    color var(--lk-duration) var(--lk-ease);
+}
+
+.lk-settings-tab.is-active {
+  background: var(--lk-surface);
+  box-shadow: var(--lk-shadow-sm);
+  color: var(--lk-text);
+  font-weight: 500;
+}

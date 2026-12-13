@@ -37,7 +37,13 @@ export const VOICE_LANGUAGES: { value: string; label: string }[] = [
   { value: 'ko-KR', label: '한국어' },
 ];
 
-/** 默认配置：先用浏览器原生识别（免费、开箱即用），不可用时由界面提示切换 */
+/**
+ * 默认配置。
+ *
+ * 默认用浏览器原生识别：开箱即用、无需任何配置。但它依赖浏览器厂商的服务器
+ * （Chrome 走 Google，国内常不可用），所以设置界面会显示每个引擎的可用状态，
+ * 不可用时给出明确提示，引导用户改选云端或本地。
+ */
 export const DEFAULT_VOICE_CONFIG: VoiceConfig = {
   version: VOICE_CONFIG_VERSION,
   engineId: 'browser',

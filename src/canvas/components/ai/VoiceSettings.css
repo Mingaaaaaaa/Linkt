@@ -1,0 +1,139 @@
+/* 语音输入设置 */
+
+.lk-voice-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.lk-voice-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lk-voice-label {
+  color: var(--lk-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.lk-voice-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+@media (max-width: 640px) {
+  .lk-voice-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* 引擎卡片 */
+.lk-voice-engines {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lk-voice-engine {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-sm);
+  background: var(--lk-surface);
+  color: var(--lk-text);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--lk-duration) var(--lk-ease),
+    background-color var(--lk-duration) var(--lk-ease);
+}
+
+.lk-voice-engine:hover {
+  border-color: var(--lk-border-strong);
+}
+
+.lk-voice-engine.is-selected {
+  border-color: var(--lk-accent);
+  background: var(--lk-accent-soft);
+}
+
+.lk-voice-engine-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lk-voice-engine-name {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.lk-voice-engine-tag {
+  padding: 1px 6px;
+  border-radius: var(--lk-radius-pill);
+  font-size: 11px;
+}
+
+.lk-voice-engine-tag.is-ok {
+  background: var(--lk-success-soft);
+  color: var(--lk-success);
+}
+
+.lk-voice-engine-tag.is-warn {
+  background: var(--lk-warning-soft);
+  color: var(--lk-warning);
+}
+
+.lk-voice-engine-tag.is-muted {
+  background: var(--lk-surface-muted);
+  color: var(--lk-text-muted);
+}
+
+.lk-voice-engine-desc {
+  color: var(--lk-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* 引擎配置区 */
+.lk-voice-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-sm);
+  background: var(--lk-surface-muted);
+}
+
+.lk-voice-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lk-voice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.lk-voice-progress {
+  height: 5px;
+  overflow: hidden;
+  border-radius: var(--lk-radius-pill);
+  background: var(--lk-surface);
+}
+
+.lk-voice-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--lk-accent);
+  transition: width 200ms var(--lk-ease);
+}
