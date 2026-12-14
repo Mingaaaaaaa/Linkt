@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CollaborationSession } from '../services/CollaborationService';
 import { useCanvasStore } from '../store';
 import { SparklesIcon } from '../ui/icons';
@@ -22,6 +22,7 @@ import {
   SelectionIcon,
   TextIcon,
 } from './components/Icons';
+import { getToolKeys } from './shortcuts';
 import type { ToolType } from './types';
 import './Toolbar.css';
 
@@ -43,7 +44,7 @@ interface ToolbarProps {
 
 interface ToolDef {
   name: ToolType;
-  title: string;
+  label: string;
   icon: React.ComponentType<{ size?: number; color?: string }>;
 }
 
@@ -52,26 +53,26 @@ const TOOL_GROUPS: { id: string; tools: ToolDef[] }[] = [
   {
     id: 'navigate',
     tools: [
-      { name: 'selection', title: '选择 (V)', icon: SelectionIcon },
-      { name: 'hand', title: '平移 (H)', icon: HandIcon },
+      { name: 'selection', label: '选择', icon: SelectionIcon },
+      { name: 'hand', label: '平移', icon: HandIcon },
     ],
   },
   {
     id: 'shapes',
     tools: [
-      { name: 'rectangle', title: '矩形 (R)', icon: RectangleIcon },
-      { name: 'ellipse', title: '椭圆 (O)', icon: EllipseIcon },
-      { name: 'line', title: '直线 (L)', icon: LineIcon },
-      { name: 'arrow', title: '箭头 (A)', icon: ArrowIcon },
+      { name: 'rectangle', label: '矩形', icon: RectangleIcon },
+      { name: 'ellipse', label: '椭圆', icon: EllipseIcon },
+      { name: 'line', label: '直线', icon: LineIcon },
+      { name: 'arrow', label: '箭头', icon: ArrowIcon },
     ],
   },
   {
     id: 'draw',
     tools: [
-      { name: 'text', title: '文本 (T)', icon: TextIcon },
-      { name: 'freeDraw', title: '自由绘制 (P)', icon: FreeDrawIcon },
-      { name: 'image', title: '插入图片 (I)', icon: ImageIcon },
-      { name: 'eraser', title: '橡皮擦 (E)', icon: EraserIcon },
+      { name: 'text', label: '文本', icon: TextIcon },
+      { name: 'freeDraw', label: '自由绘制', icon: FreeDrawIcon },
+      { name: 'image', label: '插入图片', icon: ImageIcon },
+      { name: 'eraser', label: '橡皮擦', icon: EraserIcon },
     ],
   },
 ];
@@ -87,8 +88,17 @@ export const Toolbar: React.FC<ToolbarProps> = ({
   boardSwitcher,
 }) => {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [toolKeys, setToolKeys] =
+    useState<Record<ToolType, string>>(getToolKeys);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onChanged = () => setToolKeys(getToolKeys());
+    window.addEventListener('linkt-shortcuts-changed', onChanged);
+    return () =>
+      window.removeEventListener('linkt-shortcuts-changed', onChanged);
+  }, []);
 
   const currentTool = useCanvasStore((state) => state.currentTool);
   const setCurrentTool = useCanvasStore((state) => state.setCurrentTool);
@@ -204,13 +214,17 @@ export const Toolbar: React.FC<ToolbarProps> = ({
               {group.tools.map((tool) => {
                 const Icon = tool.icon;
                 const isSelected = currentTool === tool.name;
+                const shortcut = toolKeys[tool.name]?.toUpperCase();
+                const title = shortcut
+                  ? `${tool.label} (${shortcut})`
+                  : tool.label;
                 return (
-                  <Tooltip key={tool.name} text={tool.title}>
+                  <Tooltip key={tool.name} text={title}>
                     <button
                       type="button"
                       className="lk-icon-btn"
                       aria-pressed={isSelected}
-                      aria-label={tool.title}
+                      aria-label={title}
                       onClick={() => handleToolSelect(tool.name)}
                     >
                       <Icon size={19} />

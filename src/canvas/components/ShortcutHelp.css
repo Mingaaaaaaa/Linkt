@@ -4,6 +4,8 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
   gap: 20px 28px;
+  max-height: min(68vh, 560px);
+  overflow-y: auto;
 }
 
 .lk-shortcut-group {

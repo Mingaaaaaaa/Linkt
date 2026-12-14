@@ -82,6 +82,20 @@ export const useKeyboardShortcuts = ({
       if (editingText) {
         return;
       }
+      // 模态框打开或焦点位于输入框/文本域/下拉框时，放行原生输入，不触发画布快捷键
+      if (document.querySelector('[data-lk-modal-open="true"]')) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
 
       // 处理空格键按下
       if (e.key === ' ' && !isSpacePressed) {
@@ -250,11 +264,15 @@ export const useKeyboardShortcuts = ({
         setSelectedElementIds({});
       }
 
-      // 输入框内不响应单键快捷键
+      // 输入框内、快捷键录制中或模态弹窗内不响应单键快捷键
+      const targetEl = e.target instanceof HTMLElement ? e.target : null;
       const inField =
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
-        (e.target instanceof HTMLElement && e.target.isContentEditable);
+        Boolean(targetEl?.isContentEditable) ||
+        Boolean(
+          targetEl?.closest('[data-lk-recording="true"], [role="dialog"]'),
+        );
 
       const cmdKey = e.ctrlKey || e.metaKey;
 

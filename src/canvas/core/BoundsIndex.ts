@@ -17,8 +17,8 @@ import { type Bounds, boundsContain, elementBounds } from './geometry';
  * low zoom) are not inserted one by one; such elements go into an overflow list that
  * is always checked. This bounds build cost and memory.
  */
-/** Buckets above this size make the index fall back to a linear scan. */
-const MAX_BUCKET = 64;
+/** 单轴允许装入安全双精度 cellKey 的最大格索引绝对值 */
+const MAX_CELL_COORD = 0x1ffffff;
 
 export class BoundsIndex {
   private cellSize: number;
@@ -40,35 +40,12 @@ export class BoundsIndex {
     this.elements = elements;
     this.cells.clear();
     this.overflow = [];
-    // Reset per build: a previously inexact index must not stay inexact forever.
     this.exact = true;
-    this.maxBucket = 0;
-    // Adaptive cell size: aim for ~1 element per cell for uniform layouts.
     const span = this.cellSize;
     for (let i = 0; i < elements.length; i++) {
       const el = elements[i];
       if (el.isDeleted) continue;
       this.insert(i, elementBounds(el), span);
-    }
-    // Dense buckets mean many overlapping large elements: the grid would still be
-    // correct, but a scene this dense is better served by an exact scan than by a
-    // partial hit that hides overlapping candidates.
-    if (this.maxBucket > MAX_BUCKET) this.exact = false;
-    // Any element narrower than a cell can straddle a border: treat the index as
-    // inexact so hit-tests stay correct for imported, sub-cell geometry.
-    for (const el of elements) {
-      if (el.isDeleted) continue;
-      if (
-        (el.width > 0 &&
-          el.width < this.cellSize &&
-          el.x % this.cellSize === 0) ||
-        (el.height > 0 &&
-          el.height < this.cellSize &&
-          el.y % this.cellSize === 0)
-      ) {
-        this.exact = false;
-        break;
-      }
     }
   }
 
@@ -79,6 +56,15 @@ export class BoundsIndex {
     const cy1 = Math.floor(b.y1 / cellSize);
     const cx2 = Math.floor(b.x2 / cellSize);
     const cy2 = Math.floor(b.y2 / cellSize);
+    if (
+      Math.abs(cx1) > MAX_CELL_COORD ||
+      Math.abs(cx2) > MAX_CELL_COORD ||
+      Math.abs(cy1) > MAX_CELL_COORD ||
+      Math.abs(cy2) > MAX_CELL_COORD
+    ) {
+      this.overflow.push(index);
+      return;
+    }
     const area = (cx2 - cx1 + 1) * (cy2 - cy1 + 1);
     if (area > this.maxCellSpan) {
       this.overflow.push(index);
@@ -90,7 +76,6 @@ export class BoundsIndex {
         const bucket = this.cells.get(key);
         if (bucket) {
           bucket.push(index);
-          if (bucket.length > this.maxBucket) this.maxBucket = bucket.length;
         } else {
           this.cells.set(key, [index]);
         }
@@ -98,8 +83,6 @@ export class BoundsIndex {
     }
   }
 
-  /** Highest per-cell element count seen at build time (drives the safety fallback). */
-  private maxBucket = 0;
   /** Set by `build` when the grid cannot be trusted to be complete. */
   private exact = true;
 
@@ -137,11 +120,12 @@ export class BoundsIndex {
 
   private hitTestCell(x: number, y: number): ExcalidrawElement | null {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-    const key = cellKey(
-      Math.floor(x / this.cellSize),
-      Math.floor(y / this.cellSize),
-    );
-    const bucket = this.cells.get(key);
+    const cx = Math.floor(x / this.cellSize);
+    const cy = Math.floor(y / this.cellSize);
+    const bucket =
+      Math.abs(cx) <= MAX_CELL_COORD && Math.abs(cy) <= MAX_CELL_COORD
+        ? this.cells.get(cellKey(cx, cy))
+        : undefined;
     let best = -1;
     if (bucket) {
       for (let i = 0; i < bucket.length; i++) {
@@ -198,7 +182,8 @@ export class BoundsIndex {
 const overlaps = (el: ExcalidrawElement, r: Bounds): boolean => {
   const b = elementBounds(el);
   return (
-    !(el.width < 0 || el.height < 0) &&
+    Number.isFinite(b.x1) &&
+    Number.isFinite(b.y1) &&
     !(b.x2 < r.x1 || b.x1 > r.x2 || b.y2 < r.y1 || b.y1 > r.y2)
   );
 };

@@ -750,7 +750,8 @@ const inflatedBoxes = (
 ): Box[] => {
   const out: Box[] = [];
   for (const el of obstacles) {
-    if (skip.has(el.id) || !isBindable(el)) continue;
+    // 文本标签（节点标题、连线标注等）不当作硬障碍物膨胀，避免把正常连线逼到背面绕大圈
+    if (skip.has(el.id) || el.type === 'text' || !isBindable(el)) continue;
     out.push({
       x1: el.x - clearance,
       y1: el.y - clearance,
@@ -810,6 +811,43 @@ const routeCandidate = (
   clearance: number,
 ): { grid: RoutePoint[]; straightened: RoutePoint[] } | null => {
   const { start, end } = candidate;
+  const startVertical = start.side === 'top' || start.side === 'bottom';
+  const endVertical = end.side === 'top' || end.side === 'bottom';
+
+  // 快速通道：面对面的正对边无障碍时直接生成干净直线或对称中点 Z 折线，
+  // 彻底避免 10px 网格取整带来的端点微小折钩
+  if (startVertical === endVertical && start.direction === -end.direction) {
+    const sp = start.point;
+    const ep = end.point;
+    const forward = startVertical
+      ? (ep[1] - sp[1]) * start.direction > 0
+      : (ep[0] - sp[0]) * start.direction > 0;
+    if (forward) {
+      const aligned = startVertical
+        ? Math.abs(sp[0] - ep[0]) < 1e-3
+        : Math.abs(sp[1] - ep[1]) < 1e-3;
+      if (aligned) {
+        const direct: RoutePoint[] = [sp, ep];
+        if (pathAvoidsBoxes(direct, boxes)) {
+          return { grid: direct, straightened: direct };
+        }
+      } else {
+        const zPath: RoutePoint[] = startVertical
+          ? [sp, [sp[0], (sp[1] + ep[1]) / 2], [ep[0], (sp[1] + ep[1]) / 2], ep]
+          : [
+              sp,
+              [(sp[0] + ep[0]) / 2, sp[1]],
+              [(sp[0] + ep[0]) / 2, ep[1]],
+              ep,
+            ];
+        if (pathAvoidsBoxes(zPath, boxes)) {
+          const clean = simplifyPath(zPath);
+          return { grid: clean, straightened: clean };
+        }
+      }
+    }
+  }
+
   const startStub = stubOf(start.point, start.side, clearance);
   const endStub = stubOf(end.point, end.side, clearance);
   for (let attempt = 0; attempt < ROUTER_ATTEMPTS; attempt++) {
@@ -822,7 +860,6 @@ const routeCandidate = (
     );
     if (!grid) continue;
     const joined = dedupe([start.point, ...grid.points, end.point]);
-    const startVertical = start.side === 'top' || start.side === 'bottom';
     const straightened = forceOrthogonal(straighten(joined, startVertical));
     const gridPoints = simplifyPath(joined);
     // 拉直与 stub 偶尔会擦到别的障碍：这一轮不算数，直接换候选

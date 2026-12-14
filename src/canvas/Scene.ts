@@ -20,7 +20,10 @@ import type { ExcalidrawElement, NonDeletedExcalidrawElement } from './types';
 export class Scene {
   private list: ExcalidrawElement[] = [];
   private byId = new Map<string, ExcalidrawElement>();
+  private indexById = new Map<string, number>();
   private live: NonDeletedExcalidrawElement[] = [];
+  private liveIndexById = new Map<string, number>();
+  private boundArrowIds = new Set<string>();
   private index = new BoundsIndex();
   private indexDirty = true;
 
@@ -41,8 +44,12 @@ export class Scene {
    */
   private refreshLive(): void {
     const next: NonDeletedExcalidrawElement[] = [];
+    this.liveIndexById.clear();
     for (const el of this.list)
-      if (!el.isDeleted) next.push(el as NonDeletedExcalidrawElement);
+      if (!el.isDeleted) {
+        this.liveIndexById.set(el.id, next.length);
+        next.push(el as NonDeletedExcalidrawElement);
+      }
     this.live = next;
     this.indexDirty = true;
   }
@@ -55,27 +62,30 @@ export class Scene {
    * bound arrows runs zero routing and allocates nothing.
    */
   private rerouteArrows(): void {
-    if (!this.list.some((el) => !el.isDeleted && isBoundArrow(el))) return;
+    if (this.boundArrowIds.size === 0) return;
     // 用一份快照作为避障输入：路由过程中会替换箭头元素，但只看非箭头元素
     const snapshot = this.list.filter(
       (el) => el.type !== 'arrow' && !el.isDeleted,
     );
     let patched: ExcalidrawElement[] | null = null;
-    for (let i = 0; i < this.list.length; i++) {
+    for (const arrowId of [...this.boundArrowIds]) {
+      const i = this.indexById.get(arrowId);
+      if (i === undefined) {
+        this.boundArrowIds.delete(arrowId);
+        continue;
+      }
       const el = this.list[i];
-      if (el.isDeleted || !isBoundArrow(el)) continue;
+      if (el.isDeleted || !isBoundArrow(el)) {
+        this.boundArrowIds.delete(arrowId);
+        continue;
+      }
       const routed = rerouteBoundArrow(el, snapshot);
       if (!routed) continue;
       patched ??= this.list.slice();
       patched[i] = routed.element;
     }
     if (!patched) return;
-    this.list = patched;
-    this.byId = new Map(patched.map((el) => [el.id, el]));
-    this.live = patched.filter(
-      (el) => !el.isDeleted,
-    ) as NonDeletedExcalidrawElement[];
-    this.indexDirty = true;
+    this.setAll(patched);
   }
 
   /**
@@ -95,7 +105,16 @@ export class Scene {
   }
 
   addElement(element: ExcalidrawElement): void {
-    this.setAll([...this.list, element]);
+    const nextIndex = this.list.length;
+    this.list = [...this.list, element];
+    this.byId.set(element.id, element);
+    this.indexById.set(element.id, nextIndex);
+    if (!element.isDeleted) {
+      this.liveIndexById.set(element.id, this.live.length);
+      this.live = [...this.live, element as NonDeletedExcalidrawElement];
+      if (isBoundArrow(element)) this.boundArrowIds.add(element.id);
+    }
+    this.indexDirty = true;
     // 新元素可能挡在已绑定箭头的路径上：插入后重新寻路
     this.rerouteArrows();
   }
@@ -104,26 +123,45 @@ export class Scene {
     elementId: string,
     updates: Partial<ExcalidrawElement> | ExcalidrawElement,
   ): void {
-    const i = this.list.findIndex((el) => el.id === elementId);
-    if (i === -1) return;
-    // 绑定箭头自身的几何由路由决定，避免外部写入的几何与绑定不一致
-    if (isBoundArrow(this.list[i])) updates = stripArrowGeometry(updates);
+    const i = this.indexById.get(elementId);
+    if (i === undefined) return;
+    const previous = this.list[i];
+    const candidate = { ...previous, ...updates };
+    // 仅当更新后仍处于绑定态时忽略外部几何；若本次更新正在解除绑定则保留新几何
+    const updated =
+      isBoundArrow(previous) && isBoundArrow(candidate)
+        ? { ...previous, ...stripArrowGeometry(updates) }
+        : candidate;
     const next = this.list.slice();
-    next[i] = { ...this.list[i], ...updates };
-    const wasLive = !this.list[i].isDeleted;
-    const isLive = !next[i].isDeleted;
+    next[i] = updated;
+    const wasLive = !previous.isDeleted;
+    const isLive = !updated.isDeleted;
     this.list = next;
-    this.byId.set(next[i].id, next[i]);
+    if (updated.id !== elementId) {
+      this.byId.delete(elementId);
+      this.indexById.delete(elementId);
+      this.boundArrowIds.delete(elementId);
+    }
+    this.byId.set(updated.id, updated);
+    this.indexById.set(updated.id, i);
+    if (!updated.isDeleted && isBoundArrow(updated)) {
+      this.boundArrowIds.add(updated.id);
+    } else {
+      this.boundArrowIds.delete(updated.id);
+    }
     // `live` and `list` must always hold the SAME element objects: the renderer, hit-test,
     // exporter and hit index all read `live`. Patch the live entry in place (O(1)) when the
     // deleted flag did not change; re-derive the array only when membership changes.
     if (wasLive === isLive) {
-      const previous = this.list[i];
-      const li = this.live.indexOf(previous as NonDeletedExcalidrawElement);
-      if (li !== -1) {
+      const li = this.liveIndexById.get(elementId);
+      if (li !== undefined && this.live[li] === previous) {
         const live = this.live.slice();
-        live[li] = next[i] as NonDeletedExcalidrawElement;
+        live[li] = updated as NonDeletedExcalidrawElement;
         this.live = live;
+        if (updated.id !== elementId) {
+          this.liveIndexById.delete(elementId);
+          this.liveIndexById.set(updated.id, li);
+        }
       } else {
         this.refreshLive();
       }
@@ -136,8 +174,8 @@ export class Scene {
   }
 
   deleteElement(elementId: string): void {
-    const i = this.list.findIndex((el) => el.id === elementId);
-    if (i === -1 || this.list[i].isDeleted) return;
+    const i = this.indexById.get(elementId);
+    if (i === undefined || this.list[i].isDeleted) return;
     const next = this.list.slice();
     next[i] = { ...this.list[i], isDeleted: true };
     this.setAll(next);
@@ -166,10 +204,22 @@ export class Scene {
 
   private setAll(elements: ExcalidrawElement[]): void {
     this.list = elements;
-    this.byId = new Map(elements.map((el) => [el.id, el]));
-    this.live = elements.filter(
-      (el) => !el.isDeleted,
-    ) as NonDeletedExcalidrawElement[];
+    this.byId.clear();
+    this.indexById.clear();
+    this.liveIndexById.clear();
+    this.boundArrowIds.clear();
+    const live: NonDeletedExcalidrawElement[] = [];
+    for (let i = 0; i < elements.length; i++) {
+      const el = elements[i];
+      this.byId.set(el.id, el);
+      this.indexById.set(el.id, i);
+      if (!el.isDeleted) {
+        this.liveIndexById.set(el.id, live.length);
+        live.push(el as NonDeletedExcalidrawElement);
+        if (isBoundArrow(el)) this.boundArrowIds.add(el.id);
+      }
+    }
+    this.live = live;
     this.indexDirty = true;
   }
 }

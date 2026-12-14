@@ -18,7 +18,16 @@ export const sameElements = (
 /** Deep copy of a snapshot; detached from later edits. */
 export const cloneElements = (
   elements: readonly ExcalidrawElement[],
-): ExcalidrawElement[] => elements.map((el) => ({ ...el }));
+): ExcalidrawElement[] =>
+  elements.map((el) => {
+    const copy: ExcalidrawElement = { ...el };
+    if (el.points) {
+      copy.points = el.points.map(([x, y]) => [x, y]);
+    }
+    if (el.startBinding) copy.startBinding = { ...el.startBinding };
+    if (el.endBinding) copy.endBinding = { ...el.endBinding };
+    return copy;
+  });
 
 /**
  * Appends a snapshot and returns the new stack, truncated to `limit` newest entries.

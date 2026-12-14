@@ -32,7 +32,7 @@ import {
 
 const BACKGROUND_COLORS = [
   '#ffffff',
-  '#f8f9fa',
+  '#f1f3f5',
   '#f4f5f7',
   '#fff8e1',
   '#e8f7ec',

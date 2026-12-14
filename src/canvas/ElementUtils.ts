@@ -1,3 +1,4 @@
+import { defaultStrokeColor } from '../ui/theme';
 import { initialBoundArrowGeometry } from './core/arrowRouting';
 import type {
   ExcalidrawElement,
@@ -24,7 +25,7 @@ export const createElement = (
     width,
     height,
     angle: 0,
-    strokeColor: '#000000',
+    strokeColor: defaultStrokeColor(),
     // 默认不填充：暗色主题下白色实心块非常刺眼，而且用户的诉求通常是"先画个轮廓"。
     // 需要填充时由用户或 AI 显式指定 backgroundColor。
     backgroundColor: 'transparent',
@@ -208,7 +209,7 @@ export const createFreeDraw = (
     height: 0, // 初始高度为0
     points: [[0, 0]], // 初始点相对于元素坐标系
     angle: 0,
-    strokeColor: options.strokeColor || '#000000',
+    strokeColor: options.strokeColor || defaultStrokeColor(),
     strokeWidth: options.strokeWidth || 2,
     roughness: options.roughness || 1,
     seed: options.seed || Math.floor(Math.random() * 2000),
@@ -216,7 +217,7 @@ export const createFreeDraw = (
     isDeleted: false,
     version: 1,
     lastModified: Date.now(),
-    backgroundColor: '#ffffff',
+    backgroundColor: 'transparent',
     fillStyle: 'solid',
     // 透明度使用 0..100 的百分制，与其它元素保持一致
     opacity: 100,

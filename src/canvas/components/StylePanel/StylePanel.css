@@ -71,6 +71,54 @@
   border-radius: 4px;
 }
 
+.style-fill-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+}
+
+.style-transparent-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-sm);
+  background: var(--lk-surface);
+  color: var(--lk-text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.style-transparent-btn.is-active {
+  border-color: var(--lk-accent);
+  background: var(--lk-accent-soft);
+  color: var(--lk-accent);
+}
+
+.style-transparent-swatch {
+  position: relative;
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--lk-border-strong);
+  border-radius: 3px;
+  background:
+    linear-gradient(
+      -45deg,
+      transparent 44%,
+      var(--lk-danger) 44%,
+      var(--lk-danger) 56%,
+      transparent 56%
+    ),
+    var(--lk-surface);
+}
+
+.style-color-input.is-transparent {
+  opacity: 0.45;
+}
+
 /* 分组：标题 + 选项 */
 .style-group {
   display: flex;

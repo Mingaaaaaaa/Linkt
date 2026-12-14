@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { defaultStrokeColor } from '../../ui/theme';
 import {
   createArrow,
   createEllipse,
@@ -83,23 +84,32 @@ export const useElementCreation = (
     if (!currentCreatingElement) return;
 
     const { startX, startY, elementId, type } = currentCreatingElement;
-    // 记录真实松手位置，供箭头吸附等需要精确终点的场景使用
-    setCreatingElement((prev) =>
-      prev && prev.elementId === elementId
-        ? { ...prev, endX: sceneCoords.x, endY: sceneCoords.y }
-        : prev,
-    );
+    const isLinear = type === 'line' || type === 'arrow';
 
     // 计算新的宽度和高度
     let width = sceneCoords.x - startX;
     let height = sceneCoords.y - startY;
 
-    // 按住 Shift：等比约束（正方形/正圆/45° 线）
+    // 按住 Shift：等比约束（正方形/正圆；线/箭头按 45° 步进对齐）
     if (constrain) {
-      const size = Math.max(Math.abs(width), Math.abs(height));
-      width = Math.sign(width || 1) * size;
-      height = Math.sign(height || 1) * size;
+      if (isLinear) {
+        const length = Math.hypot(width, height);
+        const snappedAngle =
+          Math.round(Math.atan2(height, width) / (Math.PI / 4)) * (Math.PI / 4);
+        width = Math.cos(snappedAngle) * length;
+        height = Math.sin(snappedAngle) * length;
+      } else {
+        const size = Math.max(Math.abs(width), Math.abs(height));
+        width = Math.sign(width || 1) * size;
+        height = Math.sign(height || 1) * size;
+      }
     }
+
+    const endX = startX + width;
+    const endY = startY + height;
+    setCreatingElement((prev) =>
+      prev && prev.elementId === elementId ? { ...prev, endX, endY } : prev,
+    );
 
     // 确定元素的新位置和尺寸
     let newX = startX;
@@ -125,27 +135,23 @@ export const useElementCreation = (
     // 更新元素。
     // 线/箭头必须同时写入 points：只改外接矩形的话，绘制方向会被
     // "左上→右下 的对角线"锁死，无法做到以起点为轴 360° 任意方向。
-    const isLinear = type === 'line' || type === 'arrow';
     updateElement(
       elementId,
       isLinear
-        ? {
-            x: Math.min(startX, sceneCoords.x),
-            y: Math.min(startY, sceneCoords.y),
-            width: Math.abs(width),
-            height: Math.abs(height),
-            // points 是相对元素左上角的坐标：起点 → 终点
-            points: [
-              [
-                startX - Math.min(startX, sceneCoords.x),
-                startY - Math.min(startY, sceneCoords.y),
-              ],
-              [
-                sceneCoords.x - Math.min(startX, sceneCoords.x),
-                sceneCoords.y - Math.min(startY, sceneCoords.y),
-              ],
-            ],
-          }
+        ? (() => {
+            const minX = Math.min(startX, endX);
+            const minY = Math.min(startY, endY);
+            return {
+              x: minX,
+              y: minY,
+              width: Math.abs(endX - startX),
+              height: Math.abs(endY - startY),
+              points: [
+                [startX - minX, startY - minY],
+                [endX - minX, endY - minY],
+              ] as Array<[number, number]>,
+            };
+          })()
         : {
             x: newX,
             y: newY,
@@ -162,7 +168,7 @@ export const useElementCreation = (
   const startFreeDrawing = (sceneCoords: PointerCoords) => {
     // 创建新的自由绘制元素
     const element = createFreeDraw(sceneCoords.x, sceneCoords.y, {
-      strokeColor: '#000000',
+      strokeColor: defaultStrokeColor(),
       strokeWidth: 2,
     });
 

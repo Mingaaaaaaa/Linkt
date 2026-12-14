@@ -57,6 +57,9 @@ export const getToolKeys = (): Record<ToolType, string> => {
 export const saveToolKeys = (keys: Record<ToolType, string>): void => {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(keys));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('linkt-shortcuts-changed'));
+    }
   } catch {
     // 存储不可用时忽略
   }
@@ -66,6 +69,9 @@ export const saveToolKeys = (keys: Record<ToolType, string>): void => {
 export const resetToolKeys = (): void => {
   try {
     localStorage.removeItem(STORAGE_KEY);
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('linkt-shortcuts-changed'));
+    }
   } catch {
     // 忽略
   }

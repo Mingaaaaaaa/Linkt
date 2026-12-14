@@ -330,18 +330,13 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   return (
     <div
       ref={menuRef}
-      className="context-menu"
+      className="context-menu lk-menu"
       style={{
         position: 'fixed',
         top: position.y,
         left: position.x,
-        backgroundColor: 'var(--lk-surface)',
-        borderRadius: '8px',
-        boxShadow: '0 2px 10px rgba(0, 0, 0, 0.15)',
         zIndex: 2000,
-        padding: '4px 0',
         minWidth: '180px',
-        animation: 'fadeIn 0.15s ease-out',
       }}
     >
       <MenuItem
@@ -363,27 +358,18 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         disabled={!hasSelection}
       />
 
-      <Divider />
+      <div className="lk-menu-separator" />
 
       <MenuItem
-        label="复制为PNG"
+        label="复制为 PNG"
         onClick={handleCopyAsPNG}
         disabled={!hasSelection}
       />
       <MenuItem
-        label="复制为SVG"
+        label="复制为 SVG"
         onClick={handleCopyAsSVG}
         disabled={!hasSelection}
       />
-
-      <style>
-        {`
-          @keyframes fadeIn {
-            from { opacity: 0; transform: translateY(-5px); }
-            to { opacity: 1; transform: translateY(0); }
-          }
-        `}
-      </style>
     </div>
   );
 };
@@ -394,7 +380,6 @@ interface MenuItemProps {
   onClick: () => void;
   shortcut?: string;
   disabled?: boolean;
-  showSubmenu?: boolean;
 }
 
 const MenuItem: React.FC<MenuItemProps> = ({
@@ -402,58 +387,16 @@ const MenuItem: React.FC<MenuItemProps> = ({
   onClick,
   shortcut,
   disabled = false,
-  showSubmenu = false,
 }) => {
   return (
     <button
       type="button"
-      className="menu-item"
+      className="lk-menu-item"
       disabled={disabled}
-      onClick={disabled ? undefined : onClick}
-      style={{
-        padding: '8px 16px',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        cursor: disabled ? 'default' : 'pointer',
-        opacity: disabled ? 0.5 : 1,
-        backgroundColor: 'transparent',
-        transition: 'background-color 0.2s',
-        color: 'var(--lk-text)',
-        fontSize: '14px',
-      }}
-      onMouseEnter={(e) => {
-        if (!disabled) e.currentTarget.style.backgroundColor = '#f5f5f5';
-      }}
-      onMouseLeave={(e) => {
-        if (!disabled) e.currentTarget.style.backgroundColor = 'transparent';
-      }}
+      onClick={onClick}
     >
-      <span>{label}</span>
-      <span style={{ display: 'flex', alignItems: 'center' }}>
-        {shortcut && (
-          <span
-            style={{
-              fontSize: '12px',
-              color: 'var(--lk-text-muted)',
-              marginRight: shortcut === '>' ? '0' : '8px',
-            }}
-          >
-            {shortcut}
-          </span>
-        )}
-        {showSubmenu && <span style={{ marginLeft: '4px' }}>▶</span>}
-      </span>
+      <span className="lk-menu-label">{label}</span>
+      {shortcut && <span className="lk-menu-shortcut">{shortcut}</span>}
     </button>
   );
 };
-
-const Divider = () => (
-  <div
-    style={{
-      height: '1px',
-      backgroundColor: 'var(--lk-border)',
-      margin: '4px 0',
-    }}
-  />
-);

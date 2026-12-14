@@ -35,20 +35,6 @@
   color: var(--lk-text-secondary);
 }
 
-.lk-menu-label {
-  flex: 1;
-  min-width: 0;
-}
-
-.lk-menu-shortcut {
-  flex: none;
-  padding: 0 4px;
-  border-radius: 4px;
-  color: var(--lk-text-muted);
-  font-family: var(--lk-font-mono);
-  font-size: 11px;
-}
-
 .lk-menu-hint-inline {
   flex: none;
   color: var(--lk-text-muted);
@@ -133,36 +119,6 @@
   box-shadow:
     0 0 0 2px var(--lk-surface),
     0 0 0 4px var(--lk-accent);
-}
-
-/* 分段控件 */
-.lk-segmented {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--lk-radius-sm);
-  background: var(--lk-surface-muted);
-}
-
-.lk-segmented-item {
-  flex: 1;
-  padding: 5px 8px;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--lk-text-secondary);
-  font-size: 12px;
-  cursor: pointer;
-  transition:
-    background-color 120ms var(--lk-ease),
-    color 120ms var(--lk-ease),
-    box-shadow 120ms var(--lk-ease);
-}
-
-.lk-segmented-item[aria-checked="true"] {
-  background: var(--lk-surface);
-  color: var(--lk-text);
-  box-shadow: var(--lk-shadow-sm);
 }
 
 /* 主菜单内的下拉选择器 */

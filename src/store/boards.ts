@@ -191,32 +191,16 @@ export const useBoardStore = create<BoardStore>()(
         boards: state.boards.map((b) => ({ ...b, elements: [] })),
         activeBoardId: state.activeBoardId,
       }),
-      onRehydrateStorage: () => (state) => {
-        // 无持久化数据（首次运行）或数据损坏：初始化第一个画板
-        if (!state || state.boards.length === 0) {
-          const boards = migrateLegacy();
-          const storedActive = localStorage.getItem(ACTIVE_KEY);
-          const activeBoardId =
-            boards.find((b) => b.id === storedActive)?.id ?? boards[0].id;
-          useBoardStore.setState({ boards, activeBoardId });
-          // persist 不会因为 setState 自动写盘，这里显式落一次
-          persistBoards(boards, activeBoardId);
-          return;
-        }
-        const storedActive = localStorage.getItem(ACTIVE_KEY);
-        if (!state.boards.some((b) => b.id === state.activeBoardId)) {
-          useBoardStore.setState({
-            activeBoardId:
-              state.boards.find((b) => b.id === storedActive)?.id ??
-              state.boards[0].id,
-          });
-        }
+      onRehydrateStorage: () => () => {
+        queueMicrotask(() => {
+          ensureInitialBoards();
+        });
       },
     },
   ),
 );
 
-/** 显式写入画板列表（rehydrate 阶段 persist 不会自动写） */
+/** 显式写入画板列表（初始化阶段 persist 不会自动写） */
 const persistBoards = (boards: Board[], activeBoardId: string) => {
   localStorage.setItem(
     BOARDS_KEY,
@@ -229,6 +213,35 @@ const persistBoards = (boards: Board[], activeBoardId: string) => {
     }),
   );
 };
+
+/** 确保首次运行或持久化数据损坏时始终存在至少一个可用画板 */
+const ensureInitialBoards = () => {
+  const state = useBoardStore.getState();
+  if (state.boards.length === 0) {
+    const boards = migrateLegacy();
+    const storedActive = localStorage.getItem(ACTIVE_KEY);
+    const activeBoardId =
+      boards.find((b) => b.id === storedActive)?.id ?? boards[0].id;
+    useBoardStore.setState({ boards, activeBoardId });
+    localStorage.setItem(ACTIVE_KEY, activeBoardId);
+    persistBoards(boards, activeBoardId);
+    return;
+  }
+  if (!state.boards.some((b) => b.id === state.activeBoardId)) {
+    const storedActive = localStorage.getItem(ACTIVE_KEY);
+    const activeBoardId =
+      state.boards.find((b) => b.id === storedActive)?.id ?? state.boards[0].id;
+    useBoardStore.setState({ activeBoardId });
+    localStorage.setItem(ACTIVE_KEY, activeBoardId);
+    persistBoards(state.boards, activeBoardId);
+    return;
+  }
+  if (localStorage.getItem(ACTIVE_KEY) !== state.activeBoardId) {
+    localStorage.setItem(ACTIVE_KEY, state.activeBoardId);
+  }
+};
+
+ensureInitialBoards();
 
 /** 当前画板 */
 export const getActiveBoard = (): Board | undefined => {

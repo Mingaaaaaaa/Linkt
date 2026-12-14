@@ -17,7 +17,12 @@ export const computeResize = (
   info: ResizeInfo,
   sceneX: number,
   sceneY: number,
-): { x: number; y: number; width: number; height: number } => {
+): Partial<NonDeletedExcalidrawElement> & {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} => {
   const { element, handle, originalElement, originalMouseX, originalMouseY } =
     info;
   const deltaX = sceneX - originalMouseX;
@@ -29,15 +34,43 @@ export const computeResize = (
   let newHeight = element.height;
 
   if (element.type === 'line' || element.type === 'arrow') {
-    if (handle === ResizeHandle.Start) {
-      newX = originalElement.x + deltaX;
-      newY = originalElement.y + deltaY;
-      newWidth = originalElement.width - deltaX;
-      newHeight = originalElement.height - deltaY;
-    } else if (handle === ResizeHandle.End) {
-      newWidth = originalElement.width + deltaX;
-      newHeight = originalElement.height + deltaY;
-    }
+    const origPts =
+      originalElement.points && originalElement.points.length >= 2
+        ? originalElement.points
+        : ([
+            [0, 0],
+            [originalElement.width, originalElement.height],
+          ] as Array<[number, number]>);
+    const origStart: [number, number] = [
+      originalElement.x + origPts[0][0],
+      originalElement.y + origPts[0][1],
+    ];
+    const origEnd: [number, number] = [
+      originalElement.x + origPts[origPts.length - 1][0],
+      originalElement.y + origPts[origPts.length - 1][1],
+    ];
+    const nextStart: [number, number] =
+      handle === ResizeHandle.Start
+        ? [origStart[0] + deltaX, origStart[1] + deltaY]
+        : origStart;
+    const nextEnd: [number, number] =
+      handle === ResizeHandle.End
+        ? [origEnd[0] + deltaX, origEnd[1] + deltaY]
+        : origEnd;
+    const minX = Math.min(nextStart[0], nextEnd[0]);
+    const minY = Math.min(nextStart[1], nextEnd[1]);
+    return {
+      x: minX,
+      y: minY,
+      width: Math.abs(nextEnd[0] - nextStart[0]),
+      height: Math.abs(nextEnd[1] - nextStart[1]),
+      points: [
+        [nextStart[0] - minX, nextStart[1] - minY],
+        [nextEnd[0] - minX, nextEnd[1] - minY],
+      ],
+      startBinding: undefined,
+      endBinding: undefined,
+    };
   } else {
     switch (handle) {
       case ResizeHandle.TopLeft:

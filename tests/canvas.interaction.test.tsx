@@ -99,6 +99,14 @@ afterEach(async () => {
 const rect = () => useCanvasStore.getState().elements.find((e) => e.type === 'rectangle')!;
 
 describe('Canvas pointer interactions', () => {
+  it('右键菜单使用统一的整行按钮和独立的快捷键列', async () => {
+    await mouse('contextmenu', 200, 150, { button: 2 });
+    const menu = container.querySelector('.context-menu');
+    expect(menu?.querySelectorAll('button.lk-menu-item')).toHaveLength(5);
+    expect(menu?.querySelectorAll('.lk-menu-label')).toHaveLength(5);
+    expect(menu?.querySelectorAll('.lk-menu-shortcut')).toHaveLength(3);
+  });
+
   it('selects the topmost element under the pointer', async () => {
     await mouse('mousedown', 200, 150, { button: 0, buttons: 1 });
     await mouse('mouseup', 200, 150, { button: 0 });

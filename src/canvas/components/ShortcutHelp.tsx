@@ -51,21 +51,6 @@ const GROUPS: { title: string; items: ShortcutItem[] }[] = [
     ],
   },
   {
-    title: '工具',
-    items: [
-      { keys: ['V'], desc: '选择', id: '选择' },
-      { keys: ['H'], desc: '平移（抓手）', id: '平移（抓手）' },
-      { keys: ['R'], desc: '矩形', id: '矩形' },
-      { keys: ['O'], desc: '椭圆', id: '椭圆' },
-      { keys: ['L'], desc: '直线', id: '直线' },
-      { keys: ['A'], desc: '箭头', id: '箭头' },
-      { keys: ['T'], desc: '文本', id: '文本' },
-      { keys: ['P'], desc: '自由绘制', id: '自由绘制' },
-      { keys: ['E'], desc: '橡皮擦', id: '橡皮擦' },
-      { keys: ['I'], desc: '插入图片', id: '插入图片' },
-    ],
-  },
-  {
     title: '编辑',
     items: [
       { keys: [MOD, 'Z'], desc: '撤销', id: '撤销' },
@@ -170,6 +155,7 @@ export const ShortcutHelp: React.FC<ShortcutHelpProps> = ({
                 <span className="lk-shortcut-keys">
                   <button
                     type="button"
+                    data-lk-recording={recording === tool ? 'true' : undefined}
                     className={`lk-shortcut-key lk-shortcut-editable ${
                       recording === tool ? 'is-recording' : ''
                     }`}
