@@ -124,7 +124,23 @@ describe('设置：API 提供商列表', () => {
     expect(el.textContent).toContain('还没有配置 API 提供商');
 
     // 选择 DeepSeek 预设后填写 Key
-    await clickText(el, 'DeepSeek');
+    const presetTrigger = el.querySelector<HTMLButtonElement>(
+      '[aria-label="选择服务商"]',
+    );
+    expect(presetTrigger).not.toBeNull();
+    await act(async () => {
+      presetTrigger?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    const deepseekOption = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('.lk-select2-option'),
+    ).find((b) => b.textContent?.includes('DeepSeek'));
+    expect(deepseekOption).not.toBeUndefined();
+    await act(async () => {
+      deepseekOption?.click();
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    expect(el.textContent).not.toContain('画完后自动微调');
     const inputs = Array.from(el.querySelectorAll<HTMLInputElement>('input'));
     const urlInput = inputs.find((i) => i.type === 'url') as HTMLInputElement;
     const keyInput = inputs.find(
@@ -233,6 +249,7 @@ describe('AI 对话框：按提供商分组的模型下拉', () => {
       />,
     );
     expect(el.textContent).toContain('尚未配置 API 提供商');
+    expect(el.textContent).toContain('画完后自动微调');
     await clickText(el, '去配置');
     expect(onOpen).toHaveBeenCalled();
   });

@@ -3,7 +3,7 @@
 .lk-voice-settings {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 
 .lk-voice-field {
@@ -41,16 +41,18 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 10px 12px;
+  padding: 9px 12px;
   border: 1px solid var(--lk-border);
-  border-radius: var(--lk-radius-sm);
-  background: var(--lk-surface);
+  border-radius: var(--lk-radius);
+  background: var(--lk-surface-card);
+  box-shadow: var(--lk-shadow-xs);
   color: var(--lk-text);
   text-align: left;
   cursor: pointer;
   transition:
     border-color var(--lk-duration) var(--lk-ease),
-    background-color var(--lk-duration) var(--lk-ease);
+    background-color var(--lk-duration) var(--lk-ease),
+    box-shadow var(--lk-duration) var(--lk-ease);
 }
 
 .lk-voice-engine:hover {
@@ -105,16 +107,78 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 12px;
+  padding: 14px;
   border: 1px solid var(--lk-border);
-  border-radius: var(--lk-radius-sm);
-  background: var(--lk-surface-muted);
+  border-radius: var(--lk-radius);
+  background: var(--lk-surface-card);
+  box-shadow: var(--lk-shadow-xs);
 }
 
-.lk-voice-presets {
+.lk-voice-segmented {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
+  width: 100%;
+}
+
+.lk-voice-segmented .lk-segmented-item {
+  flex: 1 1 0;
+  text-align: center;
+}
+
+/* 模型下载源：横向四卡（ModelScope / hf-mirror / HuggingFace / 自定义） */
+.lk-voice-source-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .lk-voice-source-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.lk-voice-source-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 10px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius);
+  background: var(--lk-surface);
+  color: var(--lk-text);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--lk-duration) var(--lk-ease),
+    background-color var(--lk-duration) var(--lk-ease),
+    box-shadow var(--lk-duration) var(--lk-ease);
+}
+
+.lk-voice-source-card:hover {
+  border-color: var(--lk-border-strong);
+}
+
+.lk-voice-source-card.is-selected {
+  border-color: var(--lk-accent);
+  background: var(--lk-accent-soft);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--lk-accent) 20%, transparent);
+}
+
+.lk-voice-source-title {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lk-voice-source-desc {
+  overflow: hidden;
+  color: var(--lk-text-muted);
+  font-size: 11px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .lk-voice-actions {
@@ -128,12 +192,62 @@
   height: 5px;
   overflow: hidden;
   border-radius: var(--lk-radius-pill);
-  background: var(--lk-surface);
+  background: var(--lk-surface-muted);
 }
 
 .lk-voice-progress-fill {
   height: 100%;
   border-radius: inherit;
   background: var(--lk-accent);
-  transition: width 200ms var(--lk-ease);
+  transition: width 260ms linear;
+  will-change: width;
+}
+
+/* 实时语音测试区 */
+.lk-voice-test {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius);
+  background: var(--lk-surface-card);
+  box-shadow: var(--lk-shadow-xs);
+}
+
+.lk-voice-test-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lk-voice-test-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lk-voice-test-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.lk-voice-test-output {
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-sm);
+  background: var(--lk-surface-subtle);
+  color: var(--lk-text);
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.lk-voice-interim {
+  color: var(--lk-text-muted);
 }

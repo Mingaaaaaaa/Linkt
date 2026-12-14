@@ -122,10 +122,8 @@
 }
 
 .lk-select2-list {
-  /* 高度上限固定：切换「加载中 / 无结果 / 有结果」时弹层高度不跳；
-     实际高度受弹层 max-height 约束，短列表时不撑满 */
-  max-height: 260px;
-  height: 260px;
+  /* 按内容自适应高度，长列表再内部滚动，避免短列表撑出大片空白 */
+  max-height: 240px;
   flex: 1;
   min-height: 0;
   padding: 4px;

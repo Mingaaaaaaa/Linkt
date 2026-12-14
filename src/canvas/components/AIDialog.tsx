@@ -18,18 +18,21 @@ import {
   VOICE_ENGINE_LABELS,
 } from '../../voice';
 import {
+  AUTO_ADJUST_ROUND_OPTIONS,
   buildModelGroups,
   createModelForSelection,
   describeAIError,
   findModelOption,
+  getAutoAdjustRounds,
   getRememberedModel,
   listProviders,
   modelOptionValue,
   refreshStaleProviders,
   resolveActiveSelection,
   saveSelection,
-  testConnection,
+  setAutoAdjustRounds,
 } from './ai';
+import { extractJson } from './ai/frame/aiService';
 import { createElementFromAI } from './ai/frame/elementFactory';
 import { getStreamText } from './ai/generate';
 import type { AIDrawElement } from './ai/types';
@@ -44,7 +47,7 @@ interface AIDialogProps {
   collaborationSession: CollaborationSession | null | undefined;
   collaborationService: Pick<typeof collaborationService, 'addElement'>;
   /** 以“逐帧绘制”模式生成：AI 在画布上一步步画出结果 */
-  onStartFrameByFrame?: (prompt: string) => void;
+  onStartFrameByFrame?: (prompt: string, editIds?: string[]) => void;
   /** 最近一次逐帧绘制出错信息 */
   frameError?: string | null;
   /** 打开全局「模型设置」 */
@@ -71,7 +74,7 @@ const aiService = async (
     });
     const text = await stream.text;
 
-    const result = JSON.parse(text) as {
+    const result = extractJson(text) as {
       summary?: unknown;
       elements?: unknown;
     };
@@ -157,11 +160,28 @@ export const AIDialog: React.FC<AIDialogProps> = ({
     (state) => state.setSelectedElementIds,
   );
   const elements = useCanvasStore((state) => state.elements);
+  const selectionIds = useCanvasStore((state) => state.selectedElementIds);
+  const [editSelection, setEditSelection] = useState(false);
+  const editableIds =
+    open && mode === 'frame'
+      ? elements
+          .filter(
+            (element) =>
+              selectionIds[element.id] && !element.isDeleted && !element.locked,
+          )
+          .map((element) => element.id)
+      : [];
 
   // 模型配置是全局设置项，这里只读取状态，配置入口放在标题栏
   const [providers, setProviders] = useState(() => listProviders());
+  const [autoAdjustRounds, setAutoAdjustRoundsState] = useState<number>(() =>
+    getAutoAdjustRounds(),
+  );
   useEffect(() => {
-    if (open) setProviders(listProviders());
+    if (open) {
+      setProviders(listProviders());
+      setAutoAdjustRoundsState(getAutoAdjustRounds());
+    }
   }, [open]);
   // 可选模型：按提供商分组；模型列表来自设置里自动拉取的缓存
   const groups = buildModelGroups(providers, getRememberedModel);
@@ -258,29 +278,17 @@ export const AIDialog: React.FC<AIDialogProps> = ({
     const text = prompt.trim();
 
     if (mode === 'frame' && onStartFrameByFrame) {
-      // 先验证配置能否真正调通，失败时留在对话框里显示原因
-      setIsLoading(true);
-      setError(null);
       const provider = providers.find((p) => p.id === selection.providerId);
-      const check = provider
-        ? await testConnection({
-            protocol: provider.protocol,
-            baseURL: provider.baseURL,
-            apiKey: provider.apiKey,
-            model: selection.model,
-          })
-        : { ok: false as const, message: '请先在设置里添加 API 提供商' };
-      if (!check.ok) {
-        setIsLoading(false);
-        setError(check.message);
+      if (!provider?.baseURL.trim() || !provider.apiKey.trim()) {
+        setError('请先在设置里完善 API 地址与 API Key');
         return;
       }
-      // 校验通过后再把请求交给画布上的播放器
+      setError(null);
       setPrompt('');
       setResponse(null);
-      setIsLoading(false);
       onClose();
-      onStartFrameByFrame(text);
+      onStartFrameByFrame(text, editSelection ? editableIds : undefined);
+      setEditSelection(false);
       return;
     }
 
@@ -304,6 +312,7 @@ export const AIDialog: React.FC<AIDialogProps> = ({
   };
 
   const handleClose = () => {
+    setEditSelection(false);
     setPrompt('');
     setResponse(null);
     setError(null);
@@ -499,7 +508,10 @@ export const AIDialog: React.FC<AIDialogProps> = ({
               type="button"
               aria-pressed={mode === item.value}
               className="lk-segmented-item"
-              onClick={() => setMode(item.value)}
+              onClick={() => {
+                setMode(item.value);
+                setEditSelection(false);
+              }}
             >
               {item.label}
             </button>
@@ -537,12 +549,36 @@ export const AIDialog: React.FC<AIDialogProps> = ({
             {isLoading ? (
               <span className="lk-spinner" aria-hidden="true" />
             ) : null}
-            {mode === 'frame' ? '开始逐帧绘制' : '生成预览'}
+            {mode === 'frame'
+              ? editSelection
+                ? '修改选中图形'
+                : '开始逐帧绘制'
+              : '生成预览'}
           </button>
         </>
       }
     >
       <div className="lk-ai-dialog">
+        {editableIds.length > 0 && (
+          <fieldset className="lk-segmented lk-ai-scope" aria-label="绘制范围">
+            <button
+              type="button"
+              className="lk-segmented-item"
+              aria-pressed={!editSelection}
+              onClick={() => setEditSelection(false)}
+            >
+              新绘制
+            </button>
+            <button
+              type="button"
+              className="lk-segmented-item"
+              aria-pressed={editSelection}
+              onClick={() => setEditSelection(true)}
+            >
+              编辑选中（{editableIds.length}）
+            </button>
+          </fieldset>
+        )}
         <div className="lk-ai-prompt-wrap">
           <textarea
             ref={promptRef}
@@ -553,9 +589,11 @@ export const AIDialog: React.FC<AIDialogProps> = ({
             }
             onKeyDown={handleKeyDown}
             placeholder={
-              mode === 'frame'
-                ? '描述你想画的图，例如：画一个太阳、两朵云和一座山的风景'
-                : '请输入你的需求…'
+              editSelection
+                ? '描述要改的地方，例如：把头部填成和身体一样的绿色'
+                : mode === 'frame'
+                  ? '描述你想画的图，例如：画一个太阳、两朵云和一座山的风景'
+                  : '请输入你的需求…'
             }
             disabled={isLoading}
             rows={4}
@@ -652,6 +690,36 @@ export const AIDialog: React.FC<AIDialogProps> = ({
             </>
           )}
         </div>
+
+        {mode === 'frame' ? (
+          <div className="lk-ai-pref-row">
+            <div className="lk-ai-pref-info">
+              <span className="lk-ai-pref-title">画完后自动微调</span>
+              <span className="lk-hint">
+                静默优化排版，过程中随时可点「满意了，直接保留」打断
+              </span>
+            </div>
+            <div
+              className="lk-segmented lk-ai-pref-control"
+              role="radiogroup"
+              aria-label="自动微调次数"
+            >
+              {AUTO_ADJUST_ROUND_OPTIONS.map((rounds) => (
+                <button
+                  key={rounds}
+                  type="button"
+                  className="lk-segmented-item"
+                  aria-pressed={autoAdjustRounds === rounds}
+                  onClick={() =>
+                    setAutoAdjustRoundsState(setAutoAdjustRounds(rounds))
+                  }
+                >
+                  {rounds === 0 ? '关闭' : `${rounds} 次`}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
 
         {isLoading && (
           <div className="lk-ai-loading">

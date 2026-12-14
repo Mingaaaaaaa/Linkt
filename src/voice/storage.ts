@@ -57,8 +57,8 @@ export const DEFAULT_VOICE_CONFIG: VoiceConfig = {
     language: 'zh',
   },
   local: {
-    modelId: 'ggml-base-q5_1',
-    modelURL: '',
+    modelId: 'Xenova/whisper-tiny',
+    modelURL: 'https://modelscope.cn/models/',
     modelReady: false,
     downloadAccepted: false,
   },
@@ -112,9 +112,19 @@ const normalizeLocal = (value: unknown): LocalWhisperConfig => {
       ? (value as Partial<Record<keyof LocalWhisperConfig, unknown>>)
       : {};
   const fallback = DEFAULT_VOICE_CONFIG.local;
+  const rawModelId = normalize(record.modelId);
+  // 旧版本默认写了 whisper.cpp 的 ggml 文件名，Transformers.js 去 HF 请求会直接 401；自动迁移
+  const modelId =
+    !rawModelId || rawModelId.startsWith('ggml-')
+      ? fallback.modelId
+      : rawModelId;
+  const modelURL =
+    typeof record.modelURL === 'string'
+      ? normalize(record.modelURL)
+      : fallback.modelURL;
   return {
-    modelId: normalize(record.modelId) || fallback.modelId,
-    modelURL: normalize(record.modelURL),
+    modelId,
+    modelURL,
     // 只有在同一份存储里 modelReady 为 true 才算就绪（每次读取时重新确认，
     // 避免缓存被清理后仍显示「已就绪」）
     modelReady: record.modelReady === true,

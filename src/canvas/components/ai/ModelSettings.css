@@ -56,7 +56,7 @@
   padding: 18px 14px;
   border: 1px dashed var(--lk-border-strong);
   border-radius: var(--lk-radius);
-  background: var(--lk-surface-muted);
+  background: var(--lk-surface-subtle);
   color: var(--lk-text-muted);
   font-size: 13px;
   text-align: center;
@@ -77,13 +77,15 @@
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border: 1px solid var(--lk-border);
   border-radius: var(--lk-radius);
-  background: var(--lk-surface);
+  background: var(--lk-surface-card);
+  box-shadow: var(--lk-shadow-xs);
   transition:
     border-color var(--lk-duration) var(--lk-ease),
-    background-color var(--lk-duration) var(--lk-ease);
+    background-color var(--lk-duration) var(--lk-ease),
+    box-shadow var(--lk-duration) var(--lk-ease);
 }
 
 .lk-provider-item:hover {
@@ -209,10 +211,11 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 14px;
+  padding: 16px;
   border: 1px solid var(--lk-border);
   border-radius: var(--lk-radius);
-  background: var(--lk-surface-muted);
+  background: var(--lk-surface-card);
+  box-shadow: var(--lk-shadow-xs);
 }
 
 .lk-provider-form-head {
@@ -238,11 +241,48 @@
   flex: 1;
 }
 
-/* 协议切换：选中态与 AI 对话框的分段控件保持一致 */
-.lk-provider-protocol-switch .lk-segmented-item[aria-pressed="true"] {
-  background: var(--lk-surface);
-  color: var(--lk-text);
-  box-shadow: var(--lk-shadow-sm);
+.lk-provider-form-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.lk-provider-refresh {
+  margin-left: 4px;
+  font-size: 11px;
+}
+
+.lk-provider-models {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.lk-model-pill {
+  max-width: 240px;
+  overflow: hidden;
+  padding: 2px 7px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-pill);
+  background: var(--lk-surface-subtle);
+  color: var(--lk-text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lk-model-toggle {
+  font-size: 11px;
+}
+
+.lk-provider-protocol-switch {
+  display: flex;
+  width: 100%;
 }
 
 .lk-preset.is-active {

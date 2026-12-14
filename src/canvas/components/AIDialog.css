@@ -50,7 +50,50 @@
   padding: 14px;
   border: 1px solid var(--lk-border);
   border-radius: var(--lk-radius);
-  background: var(--lk-surface-muted);
+  background: var(--lk-surface-card);
+  box-shadow: var(--lk-shadow-xs);
+}
+
+/* 逐帧绘制偏好：画完后自动微调次数 */
+.lk-ai-pref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius);
+  background: var(--lk-surface-card);
+  box-shadow: var(--lk-shadow-xs);
+}
+
+.lk-ai-pref-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.lk-ai-pref-title {
+  color: var(--lk-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.lk-ai-pref-control {
+  flex-shrink: 0;
+}
+
+.lk-ai-pref-control .lk-segmented-item {
+  flex: 0 0 auto;
+  padding: 4px 9px;
+}
+
+@media (max-width: 560px) {
+  .lk-ai-pref-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 
 .lk-field {
@@ -174,8 +217,10 @@
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
+  border: 1px solid var(--lk-border);
   border-radius: var(--lk-radius-sm);
-  background: var(--lk-surface-muted);
+  background: var(--lk-surface-card);
+  box-shadow: var(--lk-shadow-xs);
   font-size: 13px;
 }
 
@@ -441,4 +486,10 @@
   display: flex;
   gap: 4px;
   align-items: center;
+}
+.lk-ai-scope {
+  align-self: flex-start;
+  margin: 0;
+  min-width: 0;
+  border: 0;
 }

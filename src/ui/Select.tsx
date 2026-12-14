@@ -8,25 +8,6 @@ import {
   useState,
 } from 'react';
 
-/**
- * 找到最近的「会裁剪子元素的」祖先（模态框的 body 区）。
- * 弹层的可用高度要以它为界，否则会溢出对话框外。
- */
-const findScrollBoundary = (
-  start: HTMLElement | null,
-): { top: number; bottom: number } | null => {
-  // 弹层 portal 到 body，从 DOM 祖先找不回对话框；直接用 [role=dialog]。
-  // 边界取对话框本身，这样下拉不会飞出用户看到的那个方框。
-  const dialog =
-    start?.closest('[role="dialog"]') ??
-    document.querySelector('[role="dialog"]');
-  if (dialog) {
-    const rect = dialog.getBoundingClientRect();
-    return { top: rect.top, bottom: rect.bottom };
-  }
-  return null;
-};
-
 /** 单次渲染的行数上限，避免超大模型列表拖垮渲染 */
 const MAX_RENDERED_ROWS = 120;
 
@@ -83,6 +64,8 @@ interface SelectProps {
   emptyText?: string;
   id?: string;
   className?: string;
+  popupMinWidth?: number;
+  popupClassName?: string;
   'aria-label'?: string;
 }
 
@@ -107,6 +90,8 @@ export const Select: React.FC<SelectProps> = ({
   emptyText = '没有匹配项',
   id,
   className,
+  popupMinWidth = 0,
+  popupClassName = '',
   'aria-label': ariaLabel,
 }) => {
   const [open, setOpen] = useState(false);
@@ -227,39 +212,48 @@ export const Select: React.FC<SelectProps> = ({
   // biome-ignore lint/correctness/useExhaustiveDependencies: 只在打开时定位一次，之后由搜索逻辑更新高亮
   useLayoutEffect(() => {
     if (!open) return;
-    const rect = (
-      triggerRef.current ?? rootRef.current
-    )?.getBoundingClientRect();
-    if (rect) {
+    const updateAnchor = () => {
+      const rect = (
+        triggerRef.current ?? rootRef.current
+      )?.getBoundingClientRect();
+      if (!rect) return;
       const MARGIN = 12;
-      // 限制在最近的滚动容器内（模态框），否则弹层会飞出对话框。
-      const boundary = findScrollBoundary(triggerRef.current);
-      const limitBottom = boundary ? boundary.bottom : window.innerHeight;
-      const limitTop = boundary ? boundary.top : 0;
-      const spaceBelow = limitBottom - rect.bottom - MARGIN;
-      const spaceAbove = rect.top - limitTop - MARGIN;
-      // 下方放不下「舒适高度」就向上展开：向上空间更大、或者下方连最小高度都不够。
-      const COMFORT = 320;
+      const spaceBelow = window.innerHeight - rect.bottom - MARGIN;
+      const spaceAbove = rect.top - MARGIN;
+      // 优先紧贴触发按钮向下展开；仅在下方不足最小高度且上方更宽敞时向上翻转
       const MIN_HEIGHT = 180;
-      const up =
-        (spaceBelow < COMFORT && spaceAbove > spaceBelow) ||
-        spaceBelow < MIN_HEIGHT;
+      const up = spaceBelow < MIN_HEIGHT && spaceAbove > spaceBelow;
+      const available = up ? spaceAbove : spaceBelow;
+      const width = Math.min(
+        Math.max(rect.width, popupMinWidth),
+        window.innerWidth - MARGIN * 2,
+      );
       setDropUp(up);
       setAnchor({
-        left: rect.left,
+        left: Math.max(
+          MARGIN,
+          Math.min(rect.right, window.innerWidth - MARGIN) - width,
+        ),
         top: rect.bottom + 6,
         bottom: window.innerHeight - rect.top + 6,
-        width: rect.width,
-        // 至少留 180px，宁可超出一点也不要缩成一条缝
-        maxHeight: Math.max(180, up ? spaceAbove : spaceBelow),
+        width,
+        maxHeight: Math.min(300, Math.max(140, available)),
       });
-    }
+    };
+    updateAnchor();
     const index = rows.findIndex(
       (row) => row.kind === 'option' && row.option.value === value,
     );
     setActiveIndex(index >= 0 ? index : (optionIndexes[0] ?? -1));
     if (withSearch) searchRef.current?.focus();
-  }, [open]);
+
+    window.addEventListener('resize', updateAnchor);
+    window.addEventListener('scroll', updateAnchor, true);
+    return () => {
+      window.removeEventListener('resize', updateAnchor);
+      window.removeEventListener('scroll', updateAnchor, true);
+    };
+  }, [open, popupMinWidth]);
 
   // 让高亮项保持在可视区
   useEffect(() => {
@@ -400,6 +394,7 @@ export const Select: React.FC<SelectProps> = ({
         role="option"
         tabIndex={-1}
         aria-selected={option.value === value}
+        title={option.label}
         aria-disabled={option.disabled}
         className={[
           'lk-select2-option',
@@ -462,7 +457,7 @@ export const Select: React.FC<SelectProps> = ({
         ? createPortal(
             <div
               ref={popupRef}
-              className={`lk-select2-popup lk-select2-popup-fixed ${
+              className={`lk-select2-popup lk-select2-popup-fixed ${popupClassName} ${
                 dropUp ? 'is-up' : ''
               }`}
               style={{

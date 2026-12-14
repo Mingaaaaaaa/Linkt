@@ -28,17 +28,15 @@ export const VOICE_ENGINE_LABELS: Record<
 > = {
   browser: {
     label: '浏览器原生',
-    description:
-      '免费、启动快，带实时中间结果；Chrome 会把音频发送到 Google 服务器，国内网络可能不可用',
+    description: '免费、带实时结果；Chrome 依赖 Google 服务，国内网络可能受限',
   },
   cloud: {
     label: '云端 Whisper',
-    description:
-      '识别更准、支持多语言；需要自备 OpenAI 兼容地址（如 Groq）与 API Key',
+    description: '识别准确、支持多语言；需自备 OpenAI 兼容地址与 API Key',
   },
   local: {
-    label: '本地 Whisper（whisper.cpp）',
-    description: '完全离线、隐私最好；首次使用需下载模型（约 75MB）',
+    label: '本地离线 Whisper',
+    description: '浏览器本地离线运行，音频不出本机（首次需下载约 75MB）',
   },
 };
 

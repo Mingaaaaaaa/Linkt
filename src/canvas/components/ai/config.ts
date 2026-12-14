@@ -1034,7 +1034,11 @@ export const createModelFromConnection = (
   const baseURL = resolveBaseURL(protocol, connection.baseURL);
 
   if (protocol === 'anthropic') {
-    return createAnthropic({ apiKey, baseURL })(model);
+    return createAnthropic({
+      apiKey,
+      baseURL,
+      headers: { 'anthropic-dangerous-direct-browser-access': 'true' },
+    })(model);
   }
 
   if (isDeepSeekHost(baseURL)) {
@@ -1151,9 +1155,12 @@ export const listModels = async (
     return { ok: false, message: '请先填写 API 地址和 API Key' };
   }
 
-  // Anthropic 的 SDK 会请求 /v1/messages，所以 baseURL 去掉了 /v1；列模型时需要补回来
+  // Anthropic 的 SDK 会请求 /v1/messages，baseURL 去掉了 /v1；OpenAI 兼容则保留用户路径（支持 /v4 等非 /v1 端点）
   const root = resolveBaseURL(connection.protocol, connection.baseURL);
-  const url = `${root.replace(/\/v1$/, '')}/v1/models`;
+  const url =
+    connection.protocol === 'anthropic'
+      ? `${root.replace(/\/v1$/, '')}/v1/models`
+      : `${root.replace(/\/+$/, '')}/models`;
   const headers: Record<string, string> =
     connection.protocol === 'anthropic'
       ? {
@@ -1244,4 +1251,28 @@ export const refreshStaleProviders = async (
   );
   await Promise.all(stale.map((p) => refreshProviderModels(p.id)));
   return listProviders();
+};
+
+const AUTO_ADJUST_ROUNDS_KEY = 'linkt_ai_auto_adjust_rounds';
+export const DEFAULT_AUTO_ADJUST_ROUNDS = 0;
+export const MAX_AUTO_ADJUST_ROUNDS = 5;
+export const AUTO_ADJUST_ROUND_OPTIONS = [0, 1, 2, 3, 5] as const;
+
+export const normalizeAutoAdjustRounds = (value: unknown): number => {
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num)) return DEFAULT_AUTO_ADJUST_ROUNDS;
+  return Math.min(MAX_AUTO_ADJUST_ROUNDS, Math.max(0, Math.round(num)));
+};
+
+export const getAutoAdjustRounds = (): number => {
+  const raw = safeGetItem(AUTO_ADJUST_ROUNDS_KEY);
+  if (raw === null) return DEFAULT_AUTO_ADJUST_ROUNDS;
+  return normalizeAutoAdjustRounds(Number(raw));
+};
+
+/** 保存 AI 画完后的最大自动微调次数 */
+export const setAutoAdjustRounds = (rounds: number): number => {
+  const normalized = normalizeAutoAdjustRounds(rounds);
+  safeSetItem(AUTO_ADJUST_ROUNDS_KEY, String(normalized));
+  return normalized;
 };

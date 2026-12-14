@@ -31,14 +31,132 @@ import { resolveVoiceContext, stopMediaStream } from './env';
 export const DEFAULT_LOCAL_MODEL = {
   id: 'Xenova/whisper-tiny',
   sizeMB: 75,
-  url: '',
+  url: 'https://modelscope.cn/models/',
 } as const;
 
-/** Transformers.js 的 ESM 入口（懒加载，不进主包） */
-const TRANSFORMERS_URL =
-  'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.5/dist/transformers.min.js';
+/** 预设模型下载源：优先国内可直连且带完整 CORS 的魔搭社区 */
+export const LOCAL_WHISPER_MIRRORS = [
+  {
+    id: 'modelscope',
+    label: 'ModelScope',
+    desc: '国内推荐 · 直连快',
+    url: 'https://modelscope.cn/models/',
+  },
+  {
+    id: 'hf-mirror',
+    label: 'hf-mirror',
+    desc: '国内社区镜像',
+    url: 'https://hf-mirror.com/',
+  },
+  {
+    id: 'huggingface',
+    label: 'HuggingFace',
+    desc: '官方原源',
+    url: 'https://huggingface.co/',
+  },
+] as const;
+
+/** Transformers.js 的 ESM / WASM 公共源（并发探活选最快可达源，覆盖国内与海外网络） */
+const TRANSFORMERS_CDN_BASES = [
+  'https://cdn.jsdmirror.com/npm/@huggingface/transformers@3.7.5/dist/',
+  'https://jsd.onmicrosoft.cn/npm/@huggingface/transformers@3.7.5/dist/',
+  'https://fastly.jsdelivr.net/npm/@huggingface/transformers@3.7.5/dist/',
+  'https://unpkg.com/@huggingface/transformers@3.7.5/dist/',
+  'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.5/dist/',
+] as const;
 
 export const LOCAL_MODEL_NOTE = '首次使用需下载模型（约 75MB）';
+
+/**
+ * Transformers.js 下载模型时会并发拉取多个文件（config、tokenizer、encoder/decoder ONNX 等）。
+ * 直接把单个文件的 event.progress 赋给总进度条会导致宽度在各文件间疯狂来回闪跳。
+ * 本追踪器按文件名聚合总字节数并保证进度严格单调递增，彻底消除进度条抖动。
+ */
+export interface DownloadProgressEvent {
+  status?: string;
+  file?: string;
+  loaded?: number;
+  total?: number;
+  progress?: number;
+}
+
+const ESTIMATED_MODEL_BYTES = DEFAULT_LOCAL_MODEL.sizeMB * 1024 * 1024;
+
+export const createDownloadProgressTracker = (
+  estimatedTotalBytes = ESTIMATED_MODEL_BYTES,
+) => {
+  const files = new Map<
+    string,
+    { loaded: number; total: number; done: boolean }
+  >();
+  let maxRatio = 0;
+
+  const formatMB = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)}MB`;
+
+  return (
+    event: DownloadProgressEvent,
+  ): { ratio: number; message: string } | null => {
+    const file = event.file;
+    if (!file) return null;
+
+    const prev = files.get(file) ?? { loaded: 0, total: 0, done: false };
+    let nextTotal = prev.total;
+    let nextLoaded = prev.loaded;
+    let nextDone = prev.done;
+
+    if (typeof event.total === 'number' && event.total > 0) {
+      nextTotal = Math.max(nextTotal, event.total);
+    }
+    if (typeof event.loaded === 'number' && event.loaded >= 0) {
+      nextLoaded = Math.max(nextLoaded, event.loaded);
+    } else if (
+      typeof event.progress === 'number' &&
+      nextTotal > 0 &&
+      event.status === 'progress'
+    ) {
+      nextLoaded = Math.max(nextLoaded, (event.progress / 100) * nextTotal);
+    }
+
+    if (event.status === 'done') {
+      nextDone = true;
+      if (nextTotal > 0) nextLoaded = nextTotal;
+    }
+
+    files.set(file, { loaded: nextLoaded, total: nextTotal, done: nextDone });
+
+    let totalBytes = 0;
+    let loadedBytes = 0;
+    for (const item of files.values()) {
+      if (item.total > 0) {
+        totalBytes += item.total;
+        loadedBytes += Math.min(item.loaded, item.total);
+      }
+    }
+
+    // 用预估模型总大小托底分母，避免先下载完的几百 KB 配置文件把进度提前推到 99%
+    const denom = Math.max(totalBytes, estimatedTotalBytes);
+    let rawRatio = 0;
+    if (denom > 0 && loadedBytes > 0) {
+      rawRatio = loadedBytes / denom;
+    } else if (typeof event.progress === 'number') {
+      rawRatio = (event.progress / 100) * 0.05;
+    }
+
+    // 仅在全部已追踪文件都完成前钳位在 0.99，避免大文件还没开始时提前跳到 100%
+    const clamped = Math.max(0, Math.min(0.99, rawRatio));
+    maxRatio = Math.max(maxRatio, clamped);
+    const pct = Math.round(maxRatio * 100);
+
+    const sizeNote =
+      loadedBytes >= 1024 * 1024
+        ? `（${formatMB(loadedBytes)} / ${formatMB(denom)}）`
+        : '';
+    return {
+      ratio: maxRatio,
+      message: `正在下载模型… ${pct}%${sizeNote}`,
+    };
+  };
+};
 
 /** 模型缓存状态：设置界面用它决定按钮文案 */
 export type LocalModelStatus =
@@ -92,6 +210,97 @@ type AsrPipeline = (
 
 /** 缓存的管线实例，避免重复初始化 */
 let pipelinePromise: Promise<AsrPipeline> | null = null;
+let pipelineCacheKey = '';
+
+/** 规范化镜像根地址（必须以 / 结尾供 Transformers.js 拼接路径） */
+export const normalizeMirrorHost = (raw?: string): string => {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return 'https://huggingface.co/';
+  return `${trimmed.replace(/\/+$/, '')}/`;
+};
+
+/** 按镜像源返回 Transformers.js 的路径模板（魔搭默认分支为 master） */
+export const resolveRemotePathTemplate = (remoteHost: string): string =>
+  remoteHost.includes('modelscope.cn')
+    ? '{model}/resolve/master/'
+    : '{model}/resolve/{revision}/';
+
+type TransformersModule = {
+  pipeline: (
+    task: string,
+    model: string,
+    options?: unknown,
+  ) => Promise<AsrPipeline>;
+  env?: {
+    allowLocalModels?: boolean;
+    remoteHost?: string;
+    remotePathTemplate?: string;
+    backends?: { onnx?: { wasm?: Record<string, unknown> } };
+  };
+};
+
+/** 并发探活选出当前网络最快的 CDN，再加载 Transformers.js（避免首源被墙时死等） */
+const pickFastestCdnBase = async (timeoutMs = 5000): Promise<string | null> => {
+  return new Promise((resolve) => {
+    let settled = false;
+    let remaining = TRANSFORMERS_CDN_BASES.length;
+    const finish = (winner: string | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(winner);
+    };
+    for (const base of TRANSFORMERS_CDN_BASES) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      void fetch(`${base}transformers.min.js`, {
+        method: 'HEAD',
+        signal: controller.signal,
+      })
+        .then((res) => {
+          if (res.ok) {
+            finish(base);
+          } else {
+            remaining--;
+            if (remaining === 0) finish(null);
+          }
+        })
+        .catch(() => {
+          remaining--;
+          if (remaining === 0) finish(null);
+        })
+        .finally(() => {
+          clearTimeout(timer);
+        });
+    }
+  });
+};
+
+const importTransformers = async (): Promise<{
+  mod: TransformersModule;
+  cdnBase: string;
+}> => {
+  const fastest = await pickFastestCdnBase();
+  const candidates = fastest
+    ? [fastest, ...TRANSFORMERS_CDN_BASES.filter((b) => b !== fastest)]
+    : [...TRANSFORMERS_CDN_BASES];
+  let lastError: unknown = null;
+  for (const base of candidates) {
+    try {
+      const mod = (await import(
+        /* webpackIgnore: true */ `${base}transformers.min.js`
+      )) as TransformersModule;
+      return { mod, cdnBase: base };
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw createVoiceError(
+    'unknown',
+    `无法加载本地识别库（已尝试国内镜像与官方 CDN）：${
+      lastError instanceof Error ? lastError.message : String(lastError)
+    }`,
+  );
+};
 
 /**
  * 从 CDN 动态加载 Transformers.js 并建立 ASR 管线。
@@ -103,35 +312,33 @@ const loadPipeline = async (
   config: LocalWhisperConfig,
   onProgress?: (ratio: number, message: string) => void,
 ): Promise<AsrPipeline> => {
-  if (pipelinePromise) return pipelinePromise;
+  const rawModelId = (config.modelId ?? '').trim();
+  const modelId =
+    !rawModelId || rawModelId.startsWith('ggml-')
+      ? DEFAULT_LOCAL_MODEL.id
+      : rawModelId;
+  const remoteHost = normalizeMirrorHost(config.modelURL);
+  const nextKey = `${modelId}::${remoteHost}`;
+  if (pipelinePromise && pipelineCacheKey === nextKey) return pipelinePromise;
 
+  pipelineCacheKey = nextKey;
   pipelinePromise = (async () => {
-    let mod: {
-      pipeline: (
-        task: string,
-        model: string,
-        options?: unknown,
-      ) => Promise<AsrPipeline>;
-      env?: { backends?: { onnx?: { wasm?: Record<string, unknown> } } };
-    };
-    try {
-      mod = (await import(
-        /* webpackIgnore: true */ TRANSFORMERS_URL
-      )) as typeof mod;
-    } catch (error) {
-      throw createVoiceError(
-        'unknown',
-        `无法加载本地识别库（首次使用需要联网，且需能访问 cdn.jsdelivr.net 与 huggingface.co）：${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-    }
+    onProgress?.(0, '正在加载本地推理引擎…');
+    const { mod, cdnBase } = await importTransformers();
 
     // 单线程 WASM：兼容性最好，不需要 COOP/COEP 跨源隔离头
+    // 并将 wasmPaths 指向已命中的 CDN，避免再次请求超时的 cdn.jsdelivr.net
     const wasmBackend = mod.env?.backends?.onnx?.wasm;
-    if (wasmBackend) wasmBackend.numThreads = 1;
+    if (wasmBackend) {
+      wasmBackend.numThreads = 1;
+      wasmBackend.wasmPaths = cdnBase;
+    }
+    if (mod.env) {
+      mod.env.allowLocalModels = false;
+      mod.env.remoteHost = remoteHost;
+      mod.env.remotePathTemplate = resolveRemotePathTemplate(remoteHost);
+    }
 
-    const modelId = config.modelId || DEFAULT_LOCAL_MODEL.id;
     onProgress?.(
       0,
       `正在下载模型 ${modelId}（约 ${DEFAULT_LOCAL_MODEL.sizeMB}MB）…`,
@@ -139,31 +346,33 @@ const loadPipeline = async (
 
     let pipe: AsrPipeline;
     try {
+      const trackProgress = createDownloadProgressTracker();
+      let lastEmitAt = 0;
+      let lastPct = -1;
       pipe = await mod.pipeline('automatic-speech-recognition', modelId, {
         dtype: 'q8',
-        progress_callback: (event: {
-          status?: string;
-          progress?: number;
-          file?: string;
-        }) => {
+        progress_callback: (event: DownloadProgressEvent) => {
+          const next = trackProgress(event);
+          if (!next) return;
+          const pct = Math.round(next.ratio * 100);
+          const now = Date.now();
           if (
-            event.status === 'progress' &&
-            typeof event.progress === 'number'
+            pct === lastPct &&
+            event.status !== 'done' &&
+            now - lastEmitAt < 180
           ) {
-            onProgress?.(
-              Math.max(0, Math.min(1, event.progress / 100)),
-              `正在下载 ${event.file ?? '模型'}… ${Math.round(event.progress)}%`,
-            );
+            return;
           }
+          lastPct = pct;
+          lastEmitAt = now;
+          onProgress?.(next.ratio, next.message);
         },
       });
     } catch (error) {
-      // 模型权重托管在 huggingface.co，国内网络常见 401/403（下载域名被拦）。
-      // 直接把原始信息带出来，否则用户只看到"没有授权"无法判断该怎么办。
       const detail = error instanceof Error ? error.message : String(error);
       throw createVoiceError(
         'unknown',
-        `模型下载失败：${detail}。若提示 401/403，通常是网络无法访问 huggingface.co —— 可以改用「云端 Whisper」，或把模型换成国内可访问的镜像地址。`,
+        `模型下载失败（${remoteHost}）：${detail}。国内网络建议选择上方「ModelScope」后重试。`,
       );
     }
 

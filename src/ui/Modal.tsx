@@ -45,9 +45,17 @@ export const Modal: React.FC<ModalProps> = ({
     <div
       className="lk-overlay"
       data-lk-overlay-open="true"
+      data-lk-modal-open="true"
+      data-lk-floating=""
       onMouseDown={(e) => {
+        e.stopPropagation();
         if (e.target === e.currentTarget) onClose();
       }}
+      onMouseMove={(e) => e.stopPropagation()}
+      onMouseUp={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      onPointerMove={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
     >
       <div
         className="lk-modal"

@@ -7,6 +7,7 @@ import {
   TrashIcon,
 } from '../../../ui/icons';
 import { Modal } from '../../../ui/Modal';
+import { Select, type SelectOption } from '../../../ui/Select';
 import {
   type AIProvider,
   type ApiProtocol,
@@ -127,6 +128,12 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
   const draftSeq = useRef(0);
   /** 二段确认删除：先点删除，再点确认，避免误删 Key */
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  /** 是否展开添加/编辑表单：有已配置提供商时默认先展示列表 */
+  const [formOpen, setFormOpen] = useState(() => listProviders().length === 0);
+  /** 展开查看全部模型列表的提供商 id 集合 */
+  const [expandedModels, setExpandedModels] = useState<Record<string, boolean>>(
+    {},
+  );
 
   const reload = () => {
     const list = listProviders();
@@ -154,12 +161,14 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
   const handleOpen = () => {
     const list = reload();
     setDraft(emptyDraft());
+    setFormOpen(list.length === 0);
     setError(null);
     setNotice(null);
     setTestResult(null);
     setDraftModels([]);
     setConfirmDeleteId(null);
     setFetchStates({});
+    setExpandedModels({});
     // 打开设置即对已配置的提供商自动拉取（失败静默降级到缓存）
     for (const provider of list) {
       if (provider.apiKey && provider.baseURL) void fetchModels(provider.id);
@@ -240,6 +249,45 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
     resetForms();
   };
 
+  const CUSTOM_PROVIDER_VALUE = '__custom__';
+  const providerPresetOptions: SelectOption[] = [
+    ...BASE_URL_PRESETS.map((preset) => ({
+      value: preset.label,
+      label: preset.label,
+      hint: preset.baseURL,
+    })),
+    {
+      value: CUSTOM_PROVIDER_VALUE,
+      label: '自定义服务商',
+      hint: '手动填写名称与接口地址',
+    },
+  ];
+  const matchedPreset = BASE_URL_PRESETS.find(
+    (preset) =>
+      preset.label === draft.name &&
+      preset.baseURL.replace(/\/+$/, '') === draft.baseURL.replace(/\/+$/, ''),
+  );
+  const selectedPresetValue = matchedPreset
+    ? matchedPreset.label
+    : draft.name || draft.baseURL
+      ? CUSTOM_PROVIDER_VALUE
+      : '';
+
+  const handlePresetChange = (value: string) => {
+    if (value === CUSTOM_PROVIDER_VALUE) {
+      const wasPreset = Boolean(matchedPreset);
+      setDraft((prev) => ({
+        ...prev,
+        name: wasPreset ? '' : prev.name,
+        baseURL: wasPreset ? '' : prev.baseURL,
+      }));
+      resetForms();
+      return;
+    }
+    const preset = BASE_URL_PRESETS.find((item) => item.label === value);
+    if (preset) applyPreset(preset);
+  };
+
   const draftComplete = Boolean(draft.baseURL.trim() && draft.apiKey.trim());
 
   const handleTest = async () => {
@@ -303,28 +351,25 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
       protocol: draft.protocol,
       baseURL: draft.baseURL,
       apiKey: draft.apiKey,
-      // 编辑后接口没变时，保留已缓存的模型列表与拉取时间
-      models: existing?.models,
-      modelsFetchedAt: existing?.modelsFetchedAt,
+      // 草稿阶段已拉取到模型时直接写入缓存，卡片立刻可见
+      models: draftModels.length > 0 ? draftModels : existing?.models,
+      modelsFetchedAt:
+        draftModels.length > 0 ? Date.now() : existing?.modelsFetchedAt,
     });
     const store = upsertProvider(saved);
     const savedProvider = store.providers.find((p) => p.id === saved.id);
-    const isNew = !existing;
     reload();
-    setDraft(savedProvider ? draftFromProvider(savedProvider) : emptyDraft());
+    setDraft(emptyDraft());
     setDraftModels([]);
+    setFormOpen(false);
     setError(null);
     setTestResult(null);
-    setNotice(`已保存「${savedProvider?.name ?? saved.name}」`);
+    setNotice(
+      `已保存「${savedProvider?.name ?? saved.name}」，可继续添加其他提供商或点击「完成」关闭`,
+    );
     onSaved?.();
-    // 保存后立即重新拉取，列表数量马上更新
+    // 保存后立即刷新模型列表，确保卡片展示最新模型
     if (savedProvider) void fetchModels(savedProvider.id);
-    // 新增：保存即完成，直接关掉弹窗，不用再点「完成」
-    // 编辑：留在弹窗里，方便继续调整其它字段
-    if (isNew) {
-      onClose();
-      return;
-    }
   };
 
   const handleDelete = (id: string) => {
@@ -335,6 +380,7 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
       setDraftModels([]);
       resetForms();
     }
+    if (list.length === 0) setFormOpen(true);
     setConfirmDeleteId(null);
     setNotice(
       list.length > 0
@@ -353,6 +399,7 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
   const startEdit = (provider: AIProvider) => {
     setDraft(draftFromProvider(provider));
     setDraftModels(provider.models);
+    setFormOpen(true);
     resetForms();
     setConfirmDeleteId(null);
   };
@@ -360,8 +407,16 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
   const startCreate = () => {
     setDraft(emptyDraft());
     setDraftModels([]);
+    setFormOpen(true);
     resetForms();
     setConfirmDeleteId(null);
+  };
+
+  const cancelForm = () => {
+    setDraft(emptyDraft());
+    setDraftModels([]);
+    setFormOpen(false);
+    resetForms();
   };
 
   const editingId = draft.id;
@@ -369,6 +424,7 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
     ? (providers.find((p) => p.id === editingId)?.models ?? [])
     : draftModels;
   const modelCount = existingModels.length;
+  const PREVIEW_MODEL_LIMIT = 6;
 
   return (
     <Modal
@@ -383,16 +439,17 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
       }
       footer={
         <>
-          <button type="button" className="lk-btn" onClick={onClose}>
-            完成
-          </button>
+          {!formOpen ? (
+            <button type="button" className="lk-btn" onClick={startCreate}>
+              <PlusIcon size={14} /> 添加提供商
+            </button>
+          ) : null}
           <button
             type="button"
             className="lk-btn lk-btn-primary"
-            onClick={handleSave}
-            disabled={!draftComplete}
+            onClick={onClose}
           >
-            {editingId ? '保存修改' : '添加提供商'}
+            完成
           </button>
         </>
       }
@@ -463,9 +520,51 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
                               · 刷新失败，显示缓存
                             </span>
                           ) : null}
+                          <button
+                            type="button"
+                            className="lk-link-btn lk-provider-refresh"
+                            onClick={() => void fetchModels(provider.id)}
+                          >
+                            刷新模型
+                          </button>
                         </>
                       )}
                     </div>
+                    {provider.models.length > 0 ? (
+                      <section
+                        className="lk-provider-models"
+                        aria-label={`${provider.name} 可用模型`}
+                      >
+                        {(expandedModels[provider.id]
+                          ? provider.models
+                          : provider.models.slice(0, PREVIEW_MODEL_LIMIT)
+                        ).map((modelName) => (
+                          <span
+                            key={modelName}
+                            className="lk-model-pill"
+                            title={modelName}
+                          >
+                            {modelName}
+                          </span>
+                        ))}
+                        {provider.models.length > PREVIEW_MODEL_LIMIT ? (
+                          <button
+                            type="button"
+                            className="lk-link-btn lk-model-toggle"
+                            onClick={() =>
+                              setExpandedModels((prev) => ({
+                                ...prev,
+                                [provider.id]: !prev[provider.id],
+                              }))
+                            }
+                          >
+                            {expandedModels[provider.id]
+                              ? '收起'
+                              : `展开全部 ${provider.models.length} 个`}
+                          </button>
+                        ) : null}
+                      </section>
+                    ) : null}
                     {testResult && provider.id === editingId ? (
                       <div
                         className={`lk-provider-test ${testResult.ok ? 'is-ok' : 'is-bad'}`}
@@ -529,122 +628,152 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
         )}
 
         {/* 添加 / 编辑表单 */}
-        <div className="lk-provider-form">
-          <div className="lk-provider-form-head">
-            <span className="lk-label">
-              {editingId ? `编辑「${draft.name || '未命名'}」` : '添加提供商'}
-            </span>
-            {editingId ? (
-              <button
-                type="button"
-                className="lk-link-btn"
-                onClick={startCreate}
-              >
-                <PlusIcon size={12} /> 改为添加新的
-              </button>
-            ) : null}
-          </div>
+        {formOpen ? (
+          <div className="lk-provider-form">
+            <div className="lk-provider-form-head">
+              <span className="lk-label">
+                {editingId ? `编辑「${draft.name || '未命名'}」` : '添加提供商'}
+              </span>
+              {providers.length > 0 ? (
+                <button
+                  type="button"
+                  className="lk-link-btn"
+                  onClick={cancelForm}
+                >
+                  取消
+                </button>
+              ) : null}
+            </div>
 
-          {/* 常用服务 Quick fill */}
-          <div className="lk-presets">
-            {BASE_URL_PRESETS.map((preset) => (
-              <button
-                key={preset.label}
-                type="button"
-                className={`lk-preset ${draft.name === preset.label ? 'is-active' : ''}`}
-                onClick={() => applyPreset(preset)}
-                title={`${preset.baseURL} · 示例模型 ${preset.model}`}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
+            {/* 常用服务商选择器 */}
+            <div className="lk-field">
+              <span className="lk-label">服务商</span>
+              <Select
+                value={selectedPresetValue}
+                options={providerPresetOptions}
+                onChange={handlePresetChange}
+                searchable
+                placeholder="选择常用服务商，或选自定义手动填写"
+                aria-label="选择服务商"
+              />
+            </div>
 
-          <div className="lk-model-row">
+            <div className="lk-model-row">
+              <label className="lk-field">
+                <span className="lk-label">名称</span>
+                <input
+                  className="lk-input"
+                  type="text"
+                  value={draft.name}
+                  onChange={(e) =>
+                    setDraft((p) => ({ ...p, name: e.target.value }))
+                  }
+                  placeholder="如 DeepSeek、公司网关"
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+              </label>
+              <div className="lk-field">
+                <span className="lk-label">接口格式</span>
+                {/* 与 AI 对话框一致的胶囊切换（用 aria-pressed 表达选中） */}
+                <div className="lk-segmented lk-provider-protocol-switch">
+                  {(['openai', 'anthropic'] as ApiProtocol[]).map(
+                    (protocol) => (
+                      <button
+                        key={protocol}
+                        type="button"
+                        className="lk-segmented-item"
+                        aria-pressed={draft.protocol === protocol}
+                        onClick={() => patch({ protocol })}
+                      >
+                        {PROTOCOL_LABELS[protocol]}
+                      </button>
+                    ),
+                  )}
+                </div>
+              </div>
+            </div>
+
             <label className="lk-field">
-              <span className="lk-label">名称</span>
+              <span className="lk-label">API 地址</span>
               <input
                 className="lk-input"
-                type="text"
-                value={draft.name}
-                onChange={(e) =>
-                  setDraft((p) => ({ ...p, name: e.target.value }))
-                }
-                placeholder="如 DeepSeek、公司网关"
+                type="url"
+                value={draft.baseURL}
+                onChange={(e) => patch({ baseURL: e.target.value })}
+                placeholder="https://api.example.com/v1"
                 spellCheck={false}
                 autoComplete="off"
               />
             </label>
-            <div className="lk-field">
-              <span className="lk-label">接口格式</span>
-              {/* 与 AI 对话框一致的胶囊切换（用 aria-pressed 表达选中） */}
-              <div className="lk-segmented lk-provider-protocol-switch">
-                {(['openai', 'anthropic'] as ApiProtocol[]).map((protocol) => (
-                  <button
-                    key={protocol}
-                    type="button"
-                    className="lk-segmented-item"
-                    aria-pressed={draft.protocol === protocol}
-                    onClick={() => patch({ protocol })}
-                  >
-                    {PROTOCOL_LABELS[protocol]}
-                  </button>
-                ))}
+
+            <label className="lk-field">
+              <span className="lk-label">API Key</span>
+              <input
+                className="lk-input"
+                type="password"
+                value={draft.apiKey}
+                onChange={(e) => patch({ apiKey: e.target.value })}
+                placeholder="sk-..."
+                autoComplete="off"
+              />
+            </label>
+
+            <div className="lk-provider-form-foot">
+              <span className="lk-hint">
+                {!draftComplete
+                  ? '填写地址与 Key 后会自动获取可用模型'
+                  : draftFetching
+                    ? '正在获取模型列表…'
+                    : modelCount > 0
+                      ? `共 ${modelCount} 个模型可用`
+                      : '暂时获取不到模型列表，可直接保存，画图时也能手动填写模型名'}
+              </span>
+              <div className="lk-provider-form-actions">
+                <button
+                  type="button"
+                  className="lk-btn lk-btn-sm"
+                  onClick={handleTest}
+                  disabled={!draftComplete || testing}
+                  title="用该提供商调用一次模型，确认可用"
+                >
+                  {testing ? (
+                    <span className="lk-spinner" aria-hidden="true" />
+                  ) : (
+                    <CheckIcon size={13} />
+                  )}
+                  测试连接
+                </button>
+                <button
+                  type="button"
+                  className="lk-btn lk-btn-primary lk-btn-sm"
+                  onClick={handleSave}
+                  disabled={!draftComplete}
+                >
+                  {editingId ? '保存修改' : '添加提供商'}
+                </button>
               </div>
             </div>
+            {draftModels.length > 0 ? (
+              <div className="lk-provider-models">
+                {draftModels.slice(0, PREVIEW_MODEL_LIMIT).map((modelName) => (
+                  <span
+                    key={modelName}
+                    className="lk-model-pill"
+                    title={modelName}
+                  >
+                    {modelName}
+                  </span>
+                ))}
+                {draftModels.length > PREVIEW_MODEL_LIMIT ? (
+                  <span className="lk-hint">
+                    等共 {draftModels.length} 个模型
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
           </div>
-
-          <label className="lk-field">
-            <span className="lk-label">API 地址</span>
-            <input
-              className="lk-input"
-              type="url"
-              value={draft.baseURL}
-              onChange={(e) => patch({ baseURL: e.target.value })}
-              placeholder="https://api.example.com/v1"
-              spellCheck={false}
-              autoComplete="off"
-            />
-          </label>
-
-          <label className="lk-field">
-            <span className="lk-label">API Key</span>
-            <input
-              className="lk-input"
-              type="password"
-              value={draft.apiKey}
-              onChange={(e) => patch({ apiKey: e.target.value })}
-              placeholder="sk-..."
-              autoComplete="off"
-            />
-          </label>
-
-          <div className="lk-provider-form-foot">
-            <span className="lk-hint">
-              {!draftComplete
-                ? '填写地址与 Key 后会自动获取可用模型'
-                : draftFetching
-                  ? '正在获取模型列表…'
-                  : modelCount > 0
-                    ? `共 ${modelCount} 个模型可用`
-                    : '暂时获取不到模型列表，可直接保存，画图时也能手动填写模型名'}
-            </span>
-            <button
-              type="button"
-              className="lk-btn lk-btn-sm"
-              onClick={handleTest}
-              disabled={!draftComplete || testing}
-              title="用该提供商调用一次模型，确认可用"
-            >
-              {testing ? (
-                <span className="lk-spinner" aria-hidden="true" />
-              ) : (
-                <CheckIcon size={13} />
-              )}
-              测试连接
-            </button>
-          </div>
-        </div>
+        ) : null}
 
         {error ? <div className="lk-alert lk-alert-danger">{error}</div> : null}
         {notice ? (

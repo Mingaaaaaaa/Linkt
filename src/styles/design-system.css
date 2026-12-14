@@ -32,15 +32,17 @@
   --lk-accent-ring: rgba(99, 102, 241, 0.35);
 
   /* 中性色 */
-  --lk-bg: #f6f7fb;
+  --lk-bg: #f7f8fa;
   --lk-surface: #ffffff;
-  --lk-surface-muted: #f4f4f7;
-  --lk-surface-raised: rgba(255, 255, 255, 0.92);
-  --lk-border: #e6e6ec;
-  --lk-border-strong: #d6d6df;
-  --lk-text: #18181b;
-  --lk-text-secondary: #52525b;
-  --lk-text-muted: #8b8b97;
+  --lk-surface-card: #ffffff;
+  --lk-surface-subtle: #fafbfc;
+  --lk-surface-muted: #f2f4f7;
+  --lk-surface-raised: rgba(255, 255, 255, 0.94);
+  --lk-border: #e5e7eb;
+  --lk-border-strong: #d1d5db;
+  --lk-text: #111827;
+  --lk-text-secondary: #4b5563;
+  --lk-text-muted: #6b7280;
   --lk-danger: #dc2626;
   --lk-danger-soft: #fef2f2;
   --lk-success: #16a34a;
@@ -56,6 +58,7 @@
   --lk-radius-pill: 999px;
 
   /* 阴影：多层柔和阴影，营造悬浮感 */
+  --lk-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
   --lk-shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.06);
   --lk-shadow:
     0 1px 2px rgba(16, 24, 40, 0.05), 0 4px 12px -2px rgba(16, 24, 40, 0.08);
@@ -87,12 +90,14 @@
   --lk-accent-soft-2: rgba(129, 140, 248, 0.22);
   --lk-accent-ring: rgba(129, 140, 248, 0.4);
 
-  --lk-bg: #0f0f13;
-  --lk-surface: #17171c;
-  --lk-surface-muted: #1e1e25;
-  --lk-surface-raised: rgba(23, 23, 28, 0.92);
-  --lk-border: #2a2a33;
-  --lk-border-strong: #3a3a46;
+  --lk-bg: #0c0d11;
+  --lk-surface: #14151b;
+  --lk-surface-card: #1b1d26;
+  --lk-surface-subtle: #111218;
+  --lk-surface-muted: #20222c;
+  --lk-surface-raised: rgba(20, 21, 27, 0.92);
+  --lk-border: #262936;
+  --lk-border-strong: #373b4d;
   --lk-text: #f4f4f5;
   --lk-text-secondary: #b4b4bf;
   --lk-text-muted: #7c7c8a;
@@ -103,6 +108,8 @@
   --lk-warning: #fbbf24;
   --lk-warning-soft: rgba(251, 191, 36, 0.12);
 
+  --lk-shadow-xs:
+    0 1px 2px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.03);
   --lk-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --lk-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 12px -2px rgba(0, 0, 0, 0.5);
   --lk-shadow-lg:
@@ -470,6 +477,12 @@ textarea {
   flex: 1;
   padding: 20px 22px;
   overflow: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.lk-modal-body::-webkit-scrollbar {
+  display: none;
 }
 
 .lk-modal-footer {
@@ -478,7 +491,45 @@ textarea {
   gap: 8px;
   padding: 14px 22px;
   border-top: 1px solid var(--lk-border);
+  background: var(--lk-surface-subtle);
+}
+
+/* ---------------------------------------------------------------- 分段控件 */
+.lk-segmented {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-sm);
   background: var(--lk-surface-muted);
+}
+
+.lk-segmented-item {
+  flex: 1;
+  padding: 5px 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--lk-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 120ms var(--lk-ease),
+    color 120ms var(--lk-ease),
+    box-shadow 120ms var(--lk-ease);
+}
+
+.lk-segmented-item:hover:not([aria-checked="true"]):not([aria-pressed="true"]) {
+  color: var(--lk-text);
+}
+
+.lk-segmented-item[aria-checked="true"],
+.lk-segmented-item[aria-pressed="true"] {
+  background: var(--lk-surface-card);
+  color: var(--lk-text);
+  box-shadow: var(--lk-shadow-sm);
 }
 
 /* 下拉菜单 */
@@ -519,6 +570,20 @@ textarea {
 
 .lk-menu-item.lk-menu-item-danger {
   color: var(--lk-danger);
+}
+
+.lk-menu-label {
+  flex: 1;
+  min-width: 0;
+}
+
+.lk-menu-shortcut {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: var(--lk-text-muted);
+  font-family: var(--lk-font-mono);
+  font-size: 11px;
 }
 
 .lk-menu-separator {

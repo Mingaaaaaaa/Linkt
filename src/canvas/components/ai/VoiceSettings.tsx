@@ -1,14 +1,15 @@
 import type React from 'react';
 import { useEffect, useMemo, useState } from 'react';
+import { Select } from '../../../ui/Select';
 import { toast } from '../../../ui/Toast';
 import {
   CLOUD_WHISPER_PRESETS,
   checkAllEngines,
-  isCloudConfigured,
   VOICE_ENGINE_IDS,
   VOICE_ENGINE_LABELS,
 } from '../../../voice';
 import {
+  LOCAL_WHISPER_MIRRORS,
   localWhisperStore,
   prepareLocalModel,
 } from '../../../voice/engines/localWhisper';
@@ -23,6 +24,7 @@ import type {
   LocalWhisperConfig,
   VoiceConfig,
 } from '../../../voice/types';
+import { useVoiceInput } from '../../../voice/useVoiceInput';
 import './VoiceSettings.css';
 
 interface VoiceSettingsProps {
@@ -33,10 +35,20 @@ interface VoiceSettingsProps {
 /** 引擎状态标签 */
 const availabilityHint = (
   item: EngineAvailability,
+  localStatus: typeof localWhisperStore.state.status,
 ): { text: string; tone: 'ok' | 'warn' | 'muted' } => {
+  if (item.engineId === 'local' && localStatus === 'downloading') {
+    return { text: '下载中', tone: 'muted' };
+  }
   switch (item.state) {
     case 'available':
-      return { text: '可用', tone: 'ok' };
+      if (item.engineId === 'browser') {
+        return { text: '依赖外网', tone: 'muted' };
+      }
+      if (item.engineId === 'cloud') {
+        return { text: '已配置', tone: 'ok' };
+      }
+      return { text: '已就绪', tone: 'ok' };
     case 'not-configured':
       return { text: '需要配置', tone: 'warn' };
     case 'not-ready':
@@ -44,6 +56,17 @@ const availabilityHint = (
     default:
       return { text: item.reason || '当前浏览器不支持', tone: 'muted' };
   }
+};
+
+const matchMirrorPreset = (rawUrl: string) => {
+  const clean = rawUrl.trim().replace(/\/+$/, '');
+  if (!clean) {
+    return LOCAL_WHISPER_MIRRORS.find((m) => m.id === 'huggingface') ?? null;
+  }
+  return (
+    LOCAL_WHISPER_MIRRORS.find((m) => m.url.replace(/\/+$/, '') === clean) ??
+    null
+  );
 };
 
 /**
@@ -55,6 +78,19 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
   const [config, setConfig] = useState<VoiceConfig>(getVoiceConfig);
   const [localStatus, setLocalStatus] = useState(localWhisperStore.state);
   const [preparing, setPreparing] = useState(false);
+  const [testText, setTestText] = useState('');
+  const [customMirror, setCustomMirror] = useState(
+    () => !matchMirrorPreset(getVoiceConfig().local.modelURL),
+  );
+
+  const voiceTest = useVoiceInput({
+    config,
+    onTranscript: (transcript) => {
+      const trimmed = transcript.text.trim();
+      if (!trimmed) return;
+      setTestText((prev) => (prev ? `${prev} ${trimmed}` : trimmed));
+    },
+  });
 
   // 本地模型下载进度
   useEffect(() => {
@@ -75,8 +111,15 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
   const updateCloud = (patch: Partial<VoiceConfig['cloud']>) =>
     update({ cloud: { ...config.cloud, ...patch } });
 
-  const updateLocal = (patch: Partial<LocalWhisperConfig>) =>
+  const updateLocal = (patch: Partial<LocalWhisperConfig>) => {
+    if (
+      patch.modelURL !== undefined &&
+      localWhisperStore.state.status === 'error'
+    ) {
+      localWhisperStore.reset();
+    }
     update({ local: { ...config.local, ...patch } });
+  };
 
   const handlePrepare = async () => {
     setPreparing(true);
@@ -98,10 +141,6 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
 
   return (
     <div className="lk-voice-settings">
-      <p className="lk-hint">
-        语音识别只用来把你说的话转成文字，不会自动发送。识别结果会填进输入框，你确认后再点发送。
-      </p>
-
       {/* 引擎选择 */}
       <div className="lk-voice-field">
         <span className="lk-voice-label">识别引擎</span>
@@ -112,7 +151,9 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
         >
           {VOICE_ENGINE_IDS.map((id) => {
             const item = availability.find((a) => a.engineId === id);
-            const hint = item ? availabilityHint(item) : null;
+            const hint = item
+              ? availabilityHint(item, localStatus.status)
+              : null;
             const meta = VOICE_ENGINE_LABELS[id];
             const selected = config.engineId === id;
             return (
@@ -149,24 +190,30 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
       {/* 云端配置 */}
       {config.engineId === 'cloud' ? (
         <div className="lk-voice-panel">
-          <div className="lk-voice-presets">
-            {CLOUD_WHISPER_PRESETS.map((preset) => (
-              <button
-                key={preset.label}
-                type="button"
-                className={`lk-chip-btn ${
-                  config.cloud.baseURL === preset.baseURL ? 'is-active' : ''
-                }`}
-                onClick={() =>
-                  updateCloud({
-                    baseURL: preset.baseURL,
-                    model: preset.model ?? config.cloud.model,
-                  })
-                }
-              >
-                {preset.label}
-              </button>
-            ))}
+          <div className="lk-voice-field">
+            <span className="lk-voice-label">常用服务商</span>
+            <div
+              className="lk-segmented lk-voice-segmented"
+              role="radiogroup"
+              aria-label="常用云端语音服务商"
+            >
+              {CLOUD_WHISPER_PRESETS.map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  className="lk-segmented-item"
+                  aria-pressed={config.cloud.baseURL === preset.baseURL}
+                  onClick={() =>
+                    updateCloud({
+                      baseURL: preset.baseURL,
+                      model: preset.model ?? config.cloud.model,
+                    })
+                  }
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <label className="lk-voice-field">
@@ -203,15 +250,9 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
             />
           </label>
 
-          {!isCloudConfigured(config.cloud) ? (
-            <p className="lk-hint">
-              填好地址和 Key 之后才能使用云端识别。Key 只保存在本机浏览器。
-            </p>
-          ) : null}
-
           <p className="lk-hint">
-            注意：浏览器直接请求第三方接口可能被 CORS
-            拦截。若一直失败，可以改用本地 Whisper。
+            Key 仅保存在本机浏览器；若第三方接口受 CORS 限制，可改用本地离线
+            Whisper。
           </p>
         </div>
       ) : null}
@@ -219,10 +260,63 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
       {/* 本地模型 */}
       {config.engineId === 'local' ? (
         <div className="lk-voice-panel">
-          <p className="lk-hint">
-            模型在本机运行，音频不会离开浏览器，也不需要 Key。首次使用需要下载约
-            75MB。
-          </p>
+          <div className="lk-voice-field">
+            <span className="lk-voice-label">下载源</span>
+            <div
+              className="lk-voice-source-grid"
+              role="radiogroup"
+              aria-label="模型下载源"
+            >
+              {LOCAL_WHISPER_MIRRORS.map((mirror) => {
+                const matched = matchMirrorPreset(config.local.modelURL);
+                const active = !customMirror && matched?.id === mirror.id;
+                return (
+                  <button
+                    key={mirror.id}
+                    type="button"
+                    className={`lk-voice-source-card ${active ? 'is-selected' : ''}`}
+                    aria-pressed={active}
+                    onClick={() => {
+                      setCustomMirror(false);
+                      updateLocal({ modelURL: mirror.url });
+                    }}
+                  >
+                    <span className="lk-voice-source-title">
+                      {mirror.label}
+                    </span>
+                    <span className="lk-voice-source-desc">{mirror.desc}</span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className={`lk-voice-source-card ${customMirror ? 'is-selected' : ''}`}
+                aria-pressed={customMirror}
+                onClick={() => {
+                  setCustomMirror(true);
+                  if (matchMirrorPreset(config.local.modelURL)) {
+                    updateLocal({ modelURL: '' });
+                  }
+                }}
+              >
+                <span className="lk-voice-source-title">自定义</span>
+                <span className="lk-voice-source-desc">内网或代理源</span>
+              </button>
+            </div>
+          </div>
+
+          {customMirror ? (
+            <label className="lk-voice-field">
+              <span className="lk-voice-label">自定义镜像地址</span>
+              <input
+                className="lk-input"
+                value={config.local.modelURL}
+                onChange={(e) => updateLocal({ modelURL: e.target.value })}
+                placeholder="https://your-mirror.example.com/models/"
+                spellCheck={false}
+              />
+            </label>
+          ) : null}
 
           {localStatus.status === 'ready' ? (
             <div className="lk-alert lk-alert-success">
@@ -267,41 +361,148 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
 
       {/* 通用设置 */}
       <div className="lk-voice-grid">
-        <label className="lk-voice-field">
+        <div className="lk-voice-field">
           <span className="lk-voice-label">说话方式</span>
-          <select
-            className="lk-input"
+          <Select
             value={config.mode}
-            onChange={(e) =>
-              update({ mode: e.target.value as VoiceConfig['mode'] })
-            }
-          >
-            <option value="toggle">点一下开始，再点一下结束</option>
-            <option value="hold">按住说话，松手结束</option>
-          </select>
-        </label>
+            options={[
+              { value: 'toggle', label: '点一下开始，再点一下结束' },
+              { value: 'hold', label: '按住说话，松手结束' },
+            ]}
+            searchable={false}
+            aria-label="说话方式"
+            onChange={(next) => update({ mode: next as VoiceConfig['mode'] })}
+          />
+        </div>
 
-        <label className="lk-voice-field">
+        <div className="lk-voice-field">
           <span className="lk-voice-label">识别语言</span>
-          <select
-            className="lk-input"
+          <Select
             value={config.language}
-            onChange={(e) => update({ language: e.target.value })}
-          >
-            {VOICE_LANGUAGES.map((lang) => (
-              <option key={lang.value} value={lang.value}>
-                {lang.label}
-              </option>
-            ))}
-          </select>
-        </label>
+            options={VOICE_LANGUAGES.map((lang) => ({
+              value: lang.value,
+              label: lang.label,
+            }))}
+            searchable={false}
+            aria-label="识别语言"
+            onChange={(next) => update({ language: next })}
+          />
+        </div>
       </div>
+
+      {/* 实时语音测试区 */}
+      <section className="lk-voice-test" aria-label="语音输入测试">
+        <div className="lk-voice-test-head">
+          <div className="lk-voice-test-title">
+            <span className="lk-voice-label">试说一句</span>
+            <span
+              className={`lk-voice-engine-tag ${
+                voiceTest.isRecording
+                  ? 'is-warn'
+                  : voiceTest.isProcessing
+                    ? 'is-muted'
+                    : activeHint?.state === 'not-configured' ||
+                        activeHint?.state === 'not-ready'
+                      ? 'is-warn'
+                      : activeHint?.state === 'available' &&
+                          config.engineId !== 'browser'
+                        ? 'is-ok'
+                        : 'is-muted'
+              }`}
+            >
+              {voiceTest.isRequesting
+                ? '请求麦克风…'
+                : voiceTest.isRecording
+                  ? `录音中 ${(voiceTest.elapsedMs / 1000).toFixed(1)}s`
+                  : voiceTest.isProcessing
+                    ? '正在识别…'
+                    : activeHint?.state === 'not-configured'
+                      ? '待配置'
+                      : activeHint?.state === 'not-ready'
+                        ? '需先下载模型'
+                        : activeHint?.state === 'unavailable'
+                          ? '不可用'
+                          : config.engineId === 'browser'
+                            ? '待测试'
+                            : '已就绪'}
+            </span>
+          </div>
+          <div className="lk-voice-test-actions">
+            {testText ? (
+              <button
+                type="button"
+                className="lk-btn lk-btn-ghost lk-btn-sm"
+                onClick={() => setTestText('')}
+              >
+                清空
+              </button>
+            ) : null}
+            {voiceTest.isRecording ? (
+              <button
+                type="button"
+                className="lk-btn lk-btn-ghost lk-btn-sm"
+                onClick={() => voiceTest.cancel()}
+              >
+                取消
+              </button>
+            ) : null}
+            {config.mode === 'hold' ? (
+              <button
+                type="button"
+                className={`lk-btn lk-btn-sm ${
+                  voiceTest.isRecording ? 'lk-btn-danger' : 'lk-btn-primary'
+                }`}
+                onPointerDown={() => void voiceTest.start()}
+                onPointerUp={() => void voiceTest.stop('user')}
+                onPointerCancel={() => voiceTest.cancel()}
+                disabled={voiceTest.isProcessing}
+              >
+                {voiceTest.isRecording ? '松开结束' : '按住试说'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={`lk-btn lk-btn-sm ${
+                  voiceTest.isRecording ? 'lk-btn-danger' : 'lk-btn-primary'
+                }`}
+                onClick={() => void voiceTest.toggle()}
+                disabled={voiceTest.isProcessing || voiceTest.isRequesting}
+              >
+                {voiceTest.isRecording ? '停止并识别' : '开始试说'}
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="lk-voice-test-output" aria-live="polite">
+          {testText || voiceTest.interimText ? (
+            <>
+              <span>{testText}</span>
+              {voiceTest.interimText ? (
+                <span className="lk-voice-interim">
+                  {testText ? ' ' : ''}
+                  {voiceTest.interimText}
+                </span>
+              ) : null}
+            </>
+          ) : (
+            <span className="lk-hint">
+              识别结果会显示在这里（转文字后不会自动发送）。
+            </span>
+          )}
+        </div>
+        {voiceTest.error ? (
+          <div className="lk-alert lk-alert-danger">
+            {voiceTest.error.message}
+          </div>
+        ) : null}
+      </section>
 
       <button
         type="button"
         className="lk-btn lk-btn-ghost lk-btn-sm"
         onClick={() => {
           setConfig(DEFAULT_VOICE_CONFIG);
+          setCustomMirror(false);
           saveVoiceConfig(DEFAULT_VOICE_CONFIG);
           onChange?.(DEFAULT_VOICE_CONFIG);
           toast.success('已恢复默认设置');

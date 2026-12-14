@@ -60,15 +60,17 @@ export const micButtonLabel = (voice: UseVoiceInputResult): string => {
 };
 
 const MicrophoneIcon = () => (
-  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-    <path
-      d="M12 3.75a3.25 3.25 0 0 0-3.25 3.25v5a3.25 3.25 0 0 0 6.5 0v-5A3.25 3.25 0 0 0 12 3.75Z"
-      fill="currentColor"
-    />
-    <path
-      d="M5.75 11.25a.75.75 0 0 1 1.5 0 4.75 4.75 0 0 0 9.5 0 .75.75 0 0 1 1.5 0 6.25 6.25 0 0 1-5.5 6.2v2.05h2.25a.75.75 0 0 1 0 1.5h-6a.75.75 0 0 1 0-1.5h2.25V17.45a6.25 6.25 0 0 1-5.5-6.2Z"
-      fill="currentColor"
-    />
+  <svg
+    viewBox="0 0 24 24"
+    aria-hidden="true"
+    focusable="false"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.8"
+    strokeLinecap="round"
+  >
+    <rect x="8.5" y="2" width="7" height="12" rx="3.5" />
+    <path d="M5 10.5a7 7 0 0 0 14 0M12 17.5V22" />
   </svg>
 );
 
