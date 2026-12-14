@@ -1,7 +1,6 @@
 import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Select } from '../../../../ui/Select';
-import type { CriticResult } from './critic';
 import type { AIDrawPlan, PlaybackState } from './types';
 import './frame.css';
 
@@ -22,9 +21,9 @@ interface PlaybackPanelProps {
   /** 用户打断自检：满意就停 */
   onCancelCheck?: () => void;
   isChecking?: boolean;
-  critic?: CriticResult | null;
-  criticError?: string | null;
   onCommit: () => void;
+  onFollowUp?: (prompt: string) => Promise<void>;
+  feedback?: string | null;
   /** 同一句需求让 AI 重新生成一版 */
   onRegenerate?: () => void;
   /** 是否还能重画（已记录需求且当前不在生成中） */
@@ -48,6 +47,7 @@ const STEP_KIND: Record<string, string> = {
   update: '修改',
   move: '移动',
   delete: '删除',
+  connect: '连接',
   wait: '解说',
 };
 
@@ -66,16 +66,15 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
   onRollback,
   onCancelCheck,
   isChecking = false,
-  critic = null,
-  criticError = null,
   onCommit,
+  onFollowUp,
+  feedback,
   onRegenerate,
   canRegenerate = false,
   onClose,
 }) => {
-  /** 自检问题详情默认收起：用户不需要看修正的每一步 */
-  const [showIssues, setShowIssues] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [message, setMessage] = useState('');
   /** 重画需要二次确认：重画会清掉当前这版 */
   const [confirmRegenerate, setConfirmRegenerate] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
@@ -174,7 +173,14 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
           {isLoading ? (
             <div className="aif-thinking">
               <span className="aif-spinner" />
-              <span>AI 正在构思绘制步骤…</span>
+              <span className="aif-thinking-text">AI 正在构思绘制步骤…</span>
+              <button
+                type="button"
+                className="aif-btn aif-btn-ghost"
+                onClick={onClose}
+              >
+                取消
+              </button>
             </div>
           ) : (
             <>
@@ -260,64 +266,54 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
                    「重画」会丢掉当前这版，所以和「撤销绘制」放在一起，避免被当成轻量播放操作误点。
                 ② 回放控制——怎么看已经画好的东西（播放 / 下一步 / 倍速）。
               */}
-              {criticError ? (
-                <div className="aif-critic aif-critic-error">{criticError}</div>
-              ) : null}
-
-              {/* 自检状态：只给一句结论。修正过程本身不打扰用户。 */}
+              {/* 后台微调状态：不向用户暴露冗长的问题清单，仅提供随时打断并保留的入口 */}
               {isChecking ? (
                 <div className="aif-critic-muted">
                   <span className="aif-spinner" aria-hidden="true" />
-                  <span>AI 正在检查画面…</span>
+                  <span>正在微调画面…</span>
                   {onCancelCheck ? (
                     <button
                       type="button"
                       className="lk-btn lk-btn-ghost lk-btn-sm"
                       onClick={onCancelCheck}
                     >
-                      满意了，停止
+                      满意了，直接保留
                     </button>
                   ) : null}
                 </div>
-              ) : critic ? (
-                <div className="aif-critic-muted">
-                  <span
-                    className={`aif-critic-badge ${
-                      critic.acceptable ? 'is-ok' : 'is-warn'
-                    }`}
+              ) : null}
+
+              {state.status === 'completed' && onFollowUp && !isChecking && (
+                <form
+                  className="aif-controls aif-follow-up"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (!message.trim()) return;
+                    void onFollowUp(message.trim());
+                    setMessage('');
+                  }}
+                >
+                  <input
+                    className="lk-input"
+                    aria-label="继续修改这幅图"
+                    placeholder="继续提要求，例如：给头部补上颜色"
+                    value={message}
+                    onChange={(event) => setMessage(event.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="lk-btn lk-btn-primary"
+                    disabled={!message.trim()}
                   >
-                    {critic.acceptable ? '未发现问题' : '已尝试修正'}
-                  </span>
-                  {critic.issues.length > 0 ? (
-                    <button
-                      type="button"
-                      className="aif-critic-toggle"
-                      onClick={() => setShowIssues((v) => !v)}
-                    >
-                      {showIssues
-                        ? '收起详情'
-                        : `${critic.issues.length} 处调整`}
-                    </button>
-                  ) : null}
+                    发送
+                  </button>
+                </form>
+              )}
+              {feedback && (
+                <div className="lk-hint" role="status">
+                  {feedback}
                 </div>
-              ) : null}
-
-              {showIssues && critic && critic.issues.length > 0 ? (
-                <ul className="aif-critic-issues">
-                  {critic.issues.map((issue) => (
-                    <li
-                      key={issue.problem}
-                      className={
-                        issue.severity === 'blocker' ? 'is-blocker' : ''
-                      }
-                    >
-                      <strong>{issue.problem}</strong>
-                      {issue.fix ? <span>{issue.fix}</span> : null}
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-
+              )}
               <div className="aif-controls aif-controls-outcome">
                 {state.status === 'playing' ||
                 state.status === 'paused' ||
@@ -432,6 +428,7 @@ export const PlaybackPanel: React.FC<PlaybackPanelProps> = ({
                   </span>
                   <Select
                     className="aif-speed-select"
+                    popupMinWidth={96}
                     value={String(state.speed)}
                     onChange={(value) => onSpeedChange(Number(value))}
                     options={SPEEDS.map((speed) => ({

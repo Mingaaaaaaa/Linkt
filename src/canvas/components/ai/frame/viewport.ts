@@ -36,10 +36,21 @@ export const artworkBounds = (
   for (const el of elements) {
     if (el.isDeleted) continue;
     found = true;
-    x1 = Math.min(x1, el.x, el.x + el.width);
-    x2 = Math.max(x2, el.x, el.x + el.width);
-    y1 = Math.min(y1, el.y, el.y + el.height);
-    y2 = Math.max(y2, el.y, el.y + el.height);
+    if (el.points && el.points.length > 0) {
+      for (const [px, py] of el.points) {
+        const absX = el.x + px;
+        const absY = el.y + py;
+        if (absX < x1) x1 = absX;
+        if (absX > x2) x2 = absX;
+        if (absY < y1) y1 = absY;
+        if (absY > y2) y2 = absY;
+      }
+    } else {
+      x1 = Math.min(x1, el.x, el.x + el.width);
+      x2 = Math.max(x2, el.x, el.x + el.width);
+      y1 = Math.min(y1, el.y, el.y + el.height);
+      y2 = Math.max(y2, el.y, el.y + el.height);
+    }
   }
   return found ? { x1, y1, x2, y2 } : null;
 };
@@ -114,4 +125,77 @@ export const maybeCenter = (
   const visible = visibleSceneBox(view, viewport);
   if (isFullyVisible(content, visible, margin)) return null;
   return centerOnContent(content, view, viewport);
+};
+
+/** 三次缓出曲线：起步干脆、落地柔和 */
+export const easeOutCubic = (t: number): number => {
+  const clamped = Math.max(0, Math.min(1, t));
+  return 1 - (1 - clamped) ** 3;
+};
+
+export interface ScrollAnimationOptions {
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  durationMs?: number;
+  /** 每帧应用新滚动位置；返回 false 时主动中止动画（例如用户接管了画布拖拽） */
+  onStep: (x: number, y: number) => boolean | undefined;
+  onDone?: () => void;
+}
+
+/**
+ * 平滑平移视口到目标位置，返回可随时取消的中止函数。
+ * 距离小于 1px 或无 requestAnimationFrame 时直接落地。
+ */
+export const animateScrollTo = ({
+  fromX,
+  fromY,
+  toX,
+  toY,
+  durationMs = 420,
+  onStep,
+  onDone,
+}: ScrollAnimationOptions): (() => void) => {
+  const dx = toX - fromX;
+  const dy = toY - fromY;
+  if (
+    Math.hypot(dx, dy) < 1 ||
+    durationMs <= 0 ||
+    typeof requestAnimationFrame !== 'function'
+  ) {
+    onStep(toX, toY);
+    onDone?.();
+    return () => undefined;
+  }
+
+  let rafId = 0;
+  let cancelled = false;
+  let startedAt: number | null = null;
+
+  const tick = (now: number) => {
+    if (cancelled) return;
+    if (startedAt === null) startedAt = now;
+    const progress = Math.min(1, (now - startedAt) / durationMs);
+    const eased = easeOutCubic(progress);
+    const keepGoing = onStep(fromX + dx * eased, fromY + dy * eased);
+    if (keepGoing === false) {
+      cancelled = true;
+      return;
+    }
+    if (progress < 1) {
+      rafId = requestAnimationFrame(tick);
+    } else {
+      onDone?.();
+    }
+  };
+
+  rafId = requestAnimationFrame(tick);
+  return () => {
+    if (cancelled) return;
+    cancelled = true;
+    if (rafId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafId);
+    }
+  };
 };

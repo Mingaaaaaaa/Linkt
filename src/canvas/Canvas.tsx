@@ -1,5 +1,12 @@
 import type React from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   type CollaborationSession,
   collaborationService,
@@ -17,7 +24,6 @@ import {
   StylePanel,
   TextEditor,
 } from './components';
-import { AIDialog } from './components/AIDialog';
 import {
   PenOverlay,
   PlaybackPanel,
@@ -62,7 +68,7 @@ const DEFAULT_TEXT_WIDTH = 160;
 const DEFAULT_TEXT_HEIGHT = 28;
 
 /** 箭头端点距离元素边界小于该值（场景坐标）时吸附 */
-const BIND_TOLERANCE = 24;
+const BIND_TOLERANCE = 28;
 
 /** 点到元素外接盒的距离（点在内部时为 0） */
 const distanceToElement = (
@@ -100,8 +106,15 @@ interface CanvasProps {
   ) => void;
 }
 
+const ChatSidebar = lazy(() => import('./components/ai/chat/ChatSidebar'));
+const AIDialog = lazy(() =>
+  import('./components/AIDialog').then((module) => ({
+    default: module.AIDialog,
+  })),
+);
+
 export const Canvas: React.FC<CanvasProps> = ({
-  width,
+  width: fullWidth,
   height,
   showCollaborationDialog,
   collaborationSession,
@@ -180,14 +193,36 @@ export const Canvas: React.FC<CanvasProps> = ({
 
   // 添加 AIDialog 相关状态
   const [showAIDialog, setShowAIDialog] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatLoaded, setChatLoaded] = useState(false);
+  const [panelWidth, setPanelWidth] = useState(388);
+  const [classic, setClassic] = useState(false);
+  const chatWidth = Math.min(
+    fullWidth,
+    Math.max(332, Math.min(panelWidth, fullWidth * 0.48)),
+  );
+  const width =
+    chatOpen && fullWidth >= 900 ? fullWidth - chatWidth : fullWidth;
+  useEffect(() => {
+    useCanvasStore.setState({ width, height });
+  }, [width, height]);
   // 快捷键说明面板
   const [showShortcuts, setShowShortcuts] = useState(false);
   // 全局模型设置
   const [showModelSettings, setShowModelSettings] = useState(false);
   const [showVoiceSettings, setShowVoiceSettings] = useState(false);
+  const hasModalOpen =
+    showAIDialog ||
+    showModelSettings ||
+    showVoiceSettings ||
+    showShortcuts ||
+    showCollaborationDialog;
 
   // 画板菜单展开时，左侧样式面板临时让位，避免两个浮层叠在一起
   const [boardMenuOpen, setBoardMenuOpen] = useState(false);
+  const [bindingHighlightId, setBindingHighlightId] = useState<string | null>(
+    null,
+  );
 
   // ---- 多画板 ----
   const saveActiveBoard = useBoardStore((state) => state.saveActiveBoard);
@@ -241,6 +276,7 @@ export const Canvas: React.FC<CanvasProps> = ({
 
   /** 切换到另一个画板：先存旧内容，再载入新内容 */
   const switchToBoard = (id: string) => {
+    if (framePlayback.hasSession) framePlayback.close();
     // 先切换到目标画板（更新 activeBoardId），再载入它的内容
     useBoardStore.getState().switchBoard(id);
     const elements = loadBoard(id);
@@ -294,6 +330,7 @@ export const Canvas: React.FC<CanvasProps> = ({
           showGrid, // 添加网格显示状态
           showRulers,
           rulerUnit,
+          bindingHighlightId,
         };
         rendererRef.current.render(elements, appState);
       } catch (error) {
@@ -714,6 +751,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     rulerUnit,
     elements,
     themeMode,
+    bindingHighlightId,
   ]);
 
   // 处理窗口大小变化
@@ -766,7 +804,7 @@ export const Canvas: React.FC<CanvasProps> = ({
 
   // 修改 handleMouseMove 函数，确保光标位置实时更新
   const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (editingText) return;
+    if (editingText || hasModalOpen) return;
 
     const { clientX, clientY, shiftKey } = e;
     const sceneCoords = getScenePointerCoords(
@@ -801,6 +839,15 @@ export const Canvas: React.FC<CanvasProps> = ({
     // 拖拽创建形状：实时按拖拽范围更新尺寸
     if (creatingElement) {
       handleElementCreationResize(sceneCoords, creatingElement, shiftKey);
+      if (creatingElement.type === 'arrow') {
+        const target = findBindableTarget(
+          sceneCoords,
+          creatingElement.elementId,
+        );
+        setBindingHighlightId(target?.id ?? null);
+      } else if (bindingHighlightId) {
+        setBindingHighlightId(null);
+      }
       return;
     }
 
@@ -822,6 +869,12 @@ export const Canvas: React.FC<CanvasProps> = ({
 
     if (resizeInfo) {
       handleElementResize(sceneCoords, resizeInfo);
+      if (resizeInfo.element.type === 'arrow') {
+        const target = findBindableTarget(sceneCoords, resizeInfo.element.id);
+        setBindingHighlightId(target?.id ?? null);
+      } else if (bindingHighlightId) {
+        setBindingHighlightId(null);
+      }
       return;
     }
 
@@ -832,7 +885,7 @@ export const Canvas: React.FC<CanvasProps> = ({
 
   // 触屏手势：双指捏合缩放、单指平移、轻点选择
   useTouchGestures(canvasSurfaceRef, {
-    enabled: true,
+    enabled: !hasModalOpen,
     onPan: (dx, dy) => {
       const store = useCanvasStore.getState();
       store.setScrollPosition(store.scrollX + dx, store.scrollY + dy);
@@ -935,9 +988,16 @@ export const Canvas: React.FC<CanvasProps> = ({
     if (!surfaceRef) return;
 
     const onWheel = (event: WheelEvent) => {
-      // 浮层面板（AI 面板、样式面板、缩放控件等）内的滚动不触发画布缩放
+      // 模态框打开或指针在浮层面板（AI 面板、样式面板、弹窗、菜单等）内时，绝不驱动背后画布
+      if (document.querySelector('[data-lk-modal-open="true"]')) return;
       const target = event.target as HTMLElement | null;
-      if (target?.closest?.('[data-lk-floating]')) return;
+      if (
+        target?.closest?.(
+          '[data-lk-floating], [data-lk-overlay-open="true"], [role="dialog"], .lk-overlay',
+        )
+      ) {
+        return;
+      }
       handleWheelRef.current(event);
     };
 
@@ -945,10 +1005,28 @@ export const Canvas: React.FC<CanvasProps> = ({
     return () => surfaceRef.removeEventListener('wheel', onWheel);
   }, []);
 
+  // 打开任意弹窗时立刻中止画布拖拽/平移/拉伸状态，避免残留手势让背后画布继续跟随鼠标
+  useEffect(() => {
+    if (!hasModalOpen) return;
+    setPanInfo(null);
+    setDragInfo(null);
+    setResizeInfo(null);
+    setSelectionBox(null);
+    setCreatingElement(null);
+    setBindingHighlightId(null);
+  }, [
+    hasModalOpen,
+    setCreatingElement,
+    setDragInfo,
+    setPanInfo,
+    setResizeInfo,
+    setSelectionBox,
+  ]);
+
   // 处理鼠标按下事件
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     // 如果正在编辑文本，则不处理鼠标事件
-    if (editingText) {
+    if (editingText || hasModalOpen) {
       return;
     }
 
@@ -986,7 +1064,11 @@ export const Canvas: React.FC<CanvasProps> = ({
     );
 
     // 检查是否点击了拉伸点（只适用于单元素选择）
-    if (rendererRef.current && selectedElementsArray.length === 1) {
+    if (
+      (currentTool === 'selection' || !currentTool) &&
+      rendererRef.current &&
+      selectedElementsArray.length === 1
+    ) {
       const selectedElement = selectedElementsArray[0];
       const resizeHandle = rendererRef.current.getResizeHandleAtPosition(
         selectedElement,
@@ -1114,6 +1196,13 @@ export const Canvas: React.FC<CanvasProps> = ({
       finishElementCreation(creatingElement);
       setCreatingElement(null);
     }
+    if (resizeInfo && resizeInfo.element.type === 'arrow') {
+      const latest = useCanvasStore
+        .getState()
+        .scene.getElementById(resizeInfo.element.id);
+      if (latest) tryBindArrowElement(latest);
+    }
+    if (bindingHighlightId) setBindingHighlightId(null);
     // 操作结束时，停止历史记录 - 现在stopRecordingHistory会自动记录最终状态
     stopRecordingHistory();
     // 结束拉伸操作
@@ -1199,16 +1288,24 @@ export const Canvas: React.FC<CanvasProps> = ({
       .scene.getElementById(created.elementId);
     if (!element) return;
 
-    const dragged =
-      Math.abs(element.width) > CLICK_SLOP &&
-      Math.abs(element.height) > CLICK_SLOP;
+    const isLinear = element.type === 'line' || element.type === 'arrow';
+    const dragged = isLinear
+      ? Math.hypot(element.width, element.height) > CLICK_SLOP
+      : Math.abs(element.width) > CLICK_SLOP &&
+        Math.abs(element.height) > CLICK_SLOP;
 
     if (!dragged) {
       // 单击：线条类保持固定长度，其余给默认尺寸
-      const defaults =
-        element.type === 'line' || element.type === 'arrow'
-          ? { width: 120, height: 0 }
-          : { width: 120, height: 80 };
+      const defaults = isLinear
+        ? {
+            width: 120,
+            height: 0,
+            points: [
+              [0, 0],
+              [120, 0],
+            ] as Array<[number, number]>,
+          }
+        : { width: 120, height: 80 };
       useCanvasStore.getState().updateElementQuiet(created.elementId, defaults);
     }
 
@@ -1218,11 +1315,32 @@ export const Canvas: React.FC<CanvasProps> = ({
     const arrowLongEnough =
       Math.hypot(element.width, element.height) > CLICK_SLOP * 2;
     if (element.type === 'arrow' && arrowLongEnough) {
-      tryBindArrow(created, element);
+      tryBindArrowElement(element, created);
     }
 
     // 保持当前工具，方便连续绘制（与常见白板一致）；按 Esc 或 V 可回到选择工具
     setSelectedElementIds({ [created.elementId]: true });
+  };
+
+  /** 查找指针附近可吸附的最近元素（用于拖拽高亮与松手绑定） */
+  const findBindableTarget = (
+    point: { x: number; y: number },
+    excludeId: string,
+  ): ExcalidrawElement | null => {
+    const others = useCanvasStore
+      .getState()
+      .getNonDeletedElements()
+      .filter((el) => el.id !== excludeId && isBindable(el));
+    let best: ExcalidrawElement | null = null;
+    let bestGap = BIND_TOLERANCE;
+    for (const el of others) {
+      const gap = distanceToElement(point, el);
+      if (gap <= bestGap) {
+        bestGap = gap;
+        best = el;
+      }
+    }
+    return best;
   };
 
   /**
@@ -1231,37 +1349,30 @@ export const Canvas: React.FC<CanvasProps> = ({
    * 绑定后箭头会随元素移动自动重算路径（见 Scene 里的重算逻辑），
    * 并在两个元素之间走正交避障路线——和 AI 的 connect 是同一套机制。
    */
-  const tryBindArrow = (created: CreatingElement, arrow: ExcalidrawElement) => {
+  const tryBindArrowElement = (
+    arrow: ExcalidrawElement,
+    created?: CreatingElement,
+  ) => {
     const store = useCanvasStore.getState();
-    const others = store
-      .getNonDeletedElements()
-      .filter((el) => el.id !== created.elementId && isBindable(el));
-    if (others.length === 0) return;
-
-    // 起点用按下位置；终点用记录下来的真实松手位置。
-    // 不能由矩形角推导：负宽高会被归一化，Shift 约束时还会改变宽高比。
-    const from = { x: created.startX, y: created.startY };
+    const pts = arrow.points;
+    const from =
+      pts && pts.length >= 2
+        ? { x: arrow.x + pts[0][0], y: arrow.y + pts[0][1] }
+        : created
+          ? { x: created.startX, y: created.startY }
+          : { x: arrow.x, y: arrow.y };
     const to =
-      created.endX !== undefined && created.endY !== undefined
-        ? { x: created.endX, y: created.endY }
-        : { x: arrow.x + arrow.width, y: arrow.y + arrow.height };
+      pts && pts.length >= 2
+        ? {
+            x: arrow.x + pts[pts.length - 1][0],
+            y: arrow.y + pts[pts.length - 1][1],
+          }
+        : created && created.endX !== undefined && created.endY !== undefined
+          ? { x: created.endX, y: created.endY }
+          : { x: arrow.x + arrow.width, y: arrow.y + arrow.height };
 
-    // 取离该点最近、且在容差内的元素
-    const pick = (point: { x: number; y: number }) => {
-      let best: ExcalidrawElement | null = null;
-      let bestGap = BIND_TOLERANCE;
-      for (const el of others) {
-        const gap = distanceToElement(point, el);
-        if (gap <= bestGap) {
-          bestGap = gap;
-          best = el;
-        }
-      }
-      return best;
-    };
-
-    const startEl = pick(from);
-    const endEl = pick(to);
+    const startEl = findBindableTarget(from, arrow.id);
+    const endEl = findBindableTarget(to, arrow.id);
     // 两端都要吸附到元素才绑定：只吸附一端的话几何意义不明确，
     // 保持普通箭头（用户仍可用「连接」语义交给 AI）
     if (!startEl || !endEl || startEl.id === endEl.id) return;
@@ -1273,7 +1384,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     );
     // 用协作版本更新，让其他人的画布同步看到吸附结果；
     // 这仍是一次创建操作的一部分（历史记录由创建批次覆盖），不会多出撤销点。
-    handleUpdateElementWithCollaboration(created.elementId, {
+    handleUpdateElementWithCollaboration(arrow.id, {
       ...geometry,
       startBinding: { elementId: startEl.id },
       endBinding: { elementId: endEl.id },
@@ -1344,6 +1455,7 @@ export const Canvas: React.FC<CanvasProps> = ({
 
   // 处理双击事件，用于编辑文本
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (hasModalOpen) return;
     const { clientX, clientY } = e;
     const sceneCoords = getScenePointerCoords(
       clientX,
@@ -1377,6 +1489,7 @@ export const Canvas: React.FC<CanvasProps> = ({
 
   // 处理右键点击事件
   const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (hasModalOpen) return;
     e.preventDefault(); // 阻止默认右键菜单
 
     // 获取鼠标在屏幕上的位置
@@ -1443,211 +1556,250 @@ export const Canvas: React.FC<CanvasProps> = ({
   ]);
 
   return (
-    <div
-      ref={canvasSurfaceRef}
-      style={{
-        position: 'relative',
-        width: '100%',
-        height: '100%',
-        overflow: 'hidden',
-        backgroundColor: resolveCanvasBackground(viewBackgroundColor),
-        touchAction: 'none', // 阻止浏览器处理触摸事件
-      }}
-    >
-      <Toolbar
-        onOpenCollaborationDialog={() => setShowCollaborationDialog(true)}
-        collaborationSession={collaborationSession}
-        onOpenAIDialog={() => setShowAIDialog(true)}
-        onOpenModelSettings={openModelSettings}
-        onOpenVoiceSettings={() => {
-          setShowAIDialog(false);
-          setShowVoiceSettings(true);
-        }}
-        onOpenShortcuts={() => setShowShortcuts(true)}
-        boardSwitcher={
-          <BoardSwitcher
-            onBeforeSwitch={persistCurrentBoard}
-            onSwitch={switchToBoard}
-            onOpenChange={setBoardMenuOpen}
-          />
+    <>
+      <div
+        ref={canvasSurfaceRef}
+        className={
+          chatOpen && fullWidth >= 900 ? 'lk-canvas-docked' : undefined
         }
-      />
-      {/* 比例尺组件 */}
-      {showRulers && (
-        <ScaleRuler
-          width={width}
-          height={height}
-          zoom={zoom.value}
-          scrollX={scrollX}
-          scrollY={scrollY}
-          unit={rulerUnit}
-        />
-      )}
-
-      <canvas
-        ref={canvasRef}
         style={{
-          cursor: getCursorStyle(),
+          position: 'relative',
           width,
-          height,
-          display: 'block',
+          height: '100%',
+          overflow: 'hidden',
+          backgroundColor: resolveCanvasBackground(viewBackgroundColor),
+          touchAction: 'none', // 阻止浏览器处理触摸事件
         }}
-        onContextMenu={handleContextMenu}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onDoubleClick={handleDoubleClick}
-      />
-
-      {/* 选择框覆盖层 */}
-      {selectionBox && (
-        <SelectionOverlay
-          selectionBox={selectionBox}
-          zoom={zoom.value}
-          scrollX={scrollX}
-          scrollY={scrollY}
-        />
-      )}
-
-      {/* 文本编辑器 */}
-      {editingText && (
-        <TextEditor
-          editingText={editingText}
-          canvasRef={canvasRef}
-          handleTextInputChange={handleTextInputChange}
-          handleTextInputBlur={handleTextInputBlur}
-          handleTextInputKeyDown={handleTextInputKeyDown}
-        />
-      )}
-
-      {/* 样式编辑面板 */}
-      {showStylePanel && selectedElements.length > 0 && !boardMenuOpen && (
-        <StylePanel
-          selectedElements={selectedElements}
-          onClose={handleCloseStylePanel}
-          updateElement={handleUpdateElementWithCollaboration}
-          startRecordingHistory={startRecordingHistory}
-          stopRecordingHistory={stopRecordingHistory}
-        />
-      )}
-
-      {/* 协同编辑相关组件 */}
-      {showCollaborationDialog && (
-        <CollaborationDialog
-          onClose={handleCloseCollaborationDialog}
-          onJoinRoom={handleJoinRoom}
-        />
-      )}
-
-      {/* 协同状态栏 */}
-      {collaborationSession && (
-        <CollaborationStatusBar
-          session={collaborationSession}
-          onLeaveRoom={handleLeaveRoom}
-        />
-      )}
-
-      {/* 协作者光标 */}
-      {collaborationSession && (
-        <CollaborationCursors
-          users={collaborationSession.connectedUsers}
-          currentUserId={collaborationSession.userId}
-          zoom={zoom.value}
-          scrollX={scrollX}
-          scrollY={scrollY}
-        />
-      )}
-
-      {/* 自动保存状态 */}
-      {/* 底部右侧状态区：保存状态与缩放控件同排，由 flex 排布避免互相挤占 */}
-      <div className="lk-canvas-statusbar" data-lk-floating>
-        <div className="lk-save-status-wrap">
-          <SaveStatus state={saveState} savedAt={savedAt} error={saveError} />
-        </div>
-        <ZoomControl getViewport={getViewportSize} />
-      </div>
-
-      {/* 快捷键说明 */}
-      <ShortcutHelp
-        open={showShortcuts}
-        onClose={() => setShowShortcuts(false)}
-      />
-
-      {/* 添加上下文菜单 */}
-      <ContextMenu
-        isOpen={contextMenu.isOpen}
-        onClose={closeContextMenu}
-        position={contextMenu.position}
-        canvasCoords={contextMenu.canvasCoords}
-      />
-
-      {/* AI 逐帧绘制：笔尖与播放面板 */}
-      {framePlayback.hasSession && (
-        <PenOverlay
-          pen={framePlayback.pen}
-          zoom={zoom.value}
-          scrollX={scrollX}
-          scrollY={scrollY}
-          label={framePlayback.state.actionText || undefined}
-        />
-      )}
-      {framePlayback.hasSession && (
-        <PlaybackPanel
-          plan={framePlayback.plan}
-          state={framePlayback.state}
-          isLoading={framePlayback.isLoading}
-          onPlay={framePlayback.play}
-          onPause={framePlayback.pause}
-          onNext={framePlayback.next}
-          onSpeedChange={framePlayback.setSpeed}
-          onCancelCheck={framePlayback.cancelCritic}
-          isChecking={framePlayback.isCritiquing}
-          critic={framePlayback.critic}
-          criticError={framePlayback.criticError}
-          onSeek={framePlayback.seek}
-          onSeekCommit={framePlayback.seekCommit}
-          onCancel={framePlayback.cancel}
-          onRollback={framePlayback.rollback}
-          onCommit={framePlayback.commit}
-          onRegenerate={framePlayback.regenerate}
-          canRegenerate={framePlayback.canRegenerate}
-          onClose={framePlayback.close}
-        />
-      )}
-
-      <AIDialog
-        open={showAIDialog}
-        onClose={() => setShowAIDialog(false)}
-        collaborationSession={collaborationSession}
-        collaborationService={collaborationService}
-        onStartFrameByFrame={(prompt) => framePlayback.start(prompt)}
-        frameError={framePlayback.error}
-        onOpenModelSettings={openModelSettings}
-      />
-
-      {/* 模型设置：全局配置，从设置入口或未配置时进入 */}
-      <Modal
-        open={showVoiceSettings}
-        onClose={() => setShowVoiceSettings(false)}
-        title="语音输入"
-        width={560}
-        footer={
-          <button
-            type="button"
-            className="lk-btn lk-btn-primary"
-            onClick={() => setShowVoiceSettings(false)}
-          >
-            完成
-          </button>
-        }
       >
-        <VoiceSettings />
-      </Modal>
+        <Toolbar
+          onOpenCollaborationDialog={() => setShowCollaborationDialog(true)}
+          collaborationSession={collaborationSession}
+          onOpenAIDialog={() => {
+            setChatLoaded(true);
+            setChatOpen((value) => !value);
+          }}
+          onOpenModelSettings={openModelSettings}
+          onOpenVoiceSettings={() => {
+            setShowAIDialog(false);
+            setShowVoiceSettings(true);
+          }}
+          onOpenShortcuts={() => setShowShortcuts(true)}
+          boardSwitcher={
+            <BoardSwitcher
+              onBeforeSwitch={persistCurrentBoard}
+              onSwitch={switchToBoard}
+              onOpenChange={setBoardMenuOpen}
+            />
+          }
+        />
+        {/* 比例尺组件 */}
+        {showRulers && (
+          <ScaleRuler
+            width={width}
+            height={height}
+            zoom={zoom.value}
+            scrollX={scrollX}
+            scrollY={scrollY}
+            unit={rulerUnit}
+          />
+        )}
 
-      <ModelSettings
-        open={showModelSettings}
-        onClose={() => setShowModelSettings(false)}
-      />
-    </div>
+        <canvas
+          ref={canvasRef}
+          style={{
+            cursor: getCursorStyle(),
+            width,
+            height,
+            display: 'block',
+          }}
+          onContextMenu={handleContextMenu}
+          onMouseDown={handleMouseDown}
+          onMouseMove={handleMouseMove}
+          onMouseUp={handleMouseUp}
+          onDoubleClick={handleDoubleClick}
+        />
+
+        {/* 选择框覆盖层 */}
+        {selectionBox && (
+          <SelectionOverlay
+            selectionBox={selectionBox}
+            zoom={zoom.value}
+            scrollX={scrollX}
+            scrollY={scrollY}
+          />
+        )}
+
+        {/* 文本编辑器 */}
+        {editingText && (
+          <TextEditor
+            editingText={editingText}
+            canvasRef={canvasRef}
+            handleTextInputChange={handleTextInputChange}
+            handleTextInputBlur={handleTextInputBlur}
+            handleTextInputKeyDown={handleTextInputKeyDown}
+          />
+        )}
+
+        {/* 样式编辑面板 */}
+        {showStylePanel && selectedElements.length > 0 && !boardMenuOpen && (
+          <StylePanel
+            selectedElements={selectedElements}
+            onClose={handleCloseStylePanel}
+            updateElement={handleUpdateElementWithCollaboration}
+            startRecordingHistory={startRecordingHistory}
+            stopRecordingHistory={stopRecordingHistory}
+          />
+        )}
+
+        {/* 协同编辑相关组件 */}
+        {showCollaborationDialog && (
+          <CollaborationDialog
+            onClose={handleCloseCollaborationDialog}
+            onJoinRoom={handleJoinRoom}
+          />
+        )}
+
+        {/* 协同状态栏 */}
+        {collaborationSession && (
+          <CollaborationStatusBar
+            session={collaborationSession}
+            onLeaveRoom={handleLeaveRoom}
+          />
+        )}
+
+        {/* 协作者光标 */}
+        {collaborationSession && (
+          <CollaborationCursors
+            users={collaborationSession.connectedUsers}
+            currentUserId={collaborationSession.userId}
+            zoom={zoom.value}
+            scrollX={scrollX}
+            scrollY={scrollY}
+          />
+        )}
+
+        {/* 自动保存状态 */}
+        {/* 底部右侧状态区：保存状态与缩放控件同排，由 flex 排布避免互相挤占 */}
+        <div className="lk-canvas-statusbar" data-lk-floating>
+          <div className="lk-save-status-wrap">
+            <SaveStatus state={saveState} savedAt={savedAt} error={saveError} />
+          </div>
+          <ZoomControl getViewport={getViewportSize} />
+        </div>
+
+        {/* 快捷键说明 */}
+        <ShortcutHelp
+          open={showShortcuts}
+          onClose={() => setShowShortcuts(false)}
+        />
+
+        {/* 添加上下文菜单 */}
+        <ContextMenu
+          isOpen={contextMenu.isOpen}
+          onClose={closeContextMenu}
+          position={contextMenu.position}
+          canvasCoords={contextMenu.canvasCoords}
+        />
+
+        {/* AI 逐帧绘制：笔尖与播放面板 */}
+        {framePlayback.hasSession && (
+          <PenOverlay
+            pen={framePlayback.pen}
+            zoom={zoom.value}
+            scrollX={scrollX}
+            scrollY={scrollY}
+            label={framePlayback.state.actionText || undefined}
+          />
+        )}
+        {(classic || !chatLoaded) && framePlayback.hasSession && (
+          <PlaybackPanel
+            plan={framePlayback.plan}
+            state={framePlayback.state}
+            isLoading={framePlayback.isLoading}
+            onPlay={framePlayback.play}
+            onPause={framePlayback.pause}
+            onNext={framePlayback.next}
+            onSpeedChange={framePlayback.setSpeed}
+            onCancelCheck={framePlayback.cancelCritic}
+            isChecking={framePlayback.isCritiquing}
+            onSeek={framePlayback.seek}
+            onSeekCommit={framePlayback.seekCommit}
+            onCancel={framePlayback.cancel}
+            onRollback={framePlayback.rollback}
+            onCommit={framePlayback.commit}
+            onFollowUp={framePlayback.followUp}
+            feedback={framePlayback.feedback}
+            onRegenerate={
+              framePlayback.canRegenerate ? framePlayback.regenerate : undefined
+            }
+            canRegenerate={framePlayback.canRegenerate}
+            onClose={framePlayback.close}
+          />
+        )}
+
+        {showAIDialog && (
+          <Suspense fallback={null}>
+            <AIDialog
+              open={showAIDialog}
+              onClose={() => setShowAIDialog(false)}
+              collaborationSession={collaborationSession}
+              collaborationService={collaborationService}
+              onStartFrameByFrame={(prompt, ids) => {
+                setClassic(true);
+                setChatOpen(false);
+                void framePlayback.start(prompt, ids);
+              }}
+              frameError={framePlayback.error}
+              onOpenModelSettings={openModelSettings}
+            />
+          </Suspense>
+        )}
+
+        {/* 模型设置：全局配置，从设置入口或未配置时进入 */}
+        <Modal
+          open={showVoiceSettings}
+          onClose={() => setShowVoiceSettings(false)}
+          title="语音输入"
+          width={560}
+          footer={
+            <button
+              type="button"
+              className="lk-btn lk-btn-primary"
+              onClick={() => setShowVoiceSettings(false)}
+            >
+              完成
+            </button>
+          }
+        >
+          <VoiceSettings />
+        </Modal>
+
+        <ModelSettings
+          open={showModelSettings}
+          onClose={() => setShowModelSettings(false)}
+        />
+      </div>
+      {chatLoaded && (
+        <Suspense fallback={null}>
+          <div
+            style={{ '--chat-width': `${chatWidth}px` } as React.CSSProperties}
+          >
+            <ChatSidebar
+              key={activeBoardId}
+              boardId={activeBoardId}
+              open={chatOpen}
+              configuring={showModelSettings || showVoiceSettings}
+              classic={classic}
+              playback={framePlayback}
+              onClose={() => setChatOpen(false)}
+              onResize={setPanelWidth}
+              onSettings={openModelSettings}
+              onLegacy={() => setShowAIDialog(true)}
+              onStart={() => setClassic(false)}
+            />
+          </div>
+        </Suspense>
+      )}
+    </>
   );
 };

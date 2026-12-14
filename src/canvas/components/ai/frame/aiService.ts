@@ -1,9 +1,14 @@
+import type { ModelMessage } from 'ai';
 import type { ExcalidrawElement } from '../../../types';
 import { describeAIError, getCurrentModel } from '../config';
 import type { StreamTextFn } from '../generate';
 import { getStreamText } from '../generate';
 import type { CanvasViewport } from './normalize';
-import { buildCanvasContext, normalizePlan } from './normalize';
+import {
+  buildCanvasContext,
+  describeArtwork,
+  normalizePlan,
+} from './normalize';
 import { STEP_PLAN_SYSTEM_PROMPT } from './prompt';
 import { createPlanStreamParser } from './streamPlan';
 import type { AIDrawPlan } from './types';
@@ -28,11 +33,28 @@ export const extractJson = (text: string): unknown => {
   }
 };
 
+export const createDrawingSession = (generate?: StreamTextFn) => ({
+  model: generate ? null : getCurrentModel(),
+  generate,
+  history: [] as ModelMessage[],
+});
+
+export type DrawingSession = ReturnType<typeof createDrawingSession>;
+
 export interface GeneratePlanOptions {
   prompt: string;
   elements: readonly ExcalidrawElement[];
   /** 当前可视画布尺寸，用于让模型知道该画多大 */
   viewport?: CanvasViewport;
+  session?: DrawingSession;
+  imageDataURL?: string;
+  protectedIds?: readonly string[];
+  /** ref 元素 ID 作用域，避免同一画布多轮 AI 绘制冲突 */
+  idScope?: string;
+  /** 步骤 ID 前缀（用于自检修复续播去重隔离） */
+  stepIdPrefix?: string;
+  /** 中止信号（用户随时可打断） */
+  abortSignal?: AbortSignal;
   /** 注入自定义生成函数，便于测试 */
   generate?: StreamTextFn;
   /**
@@ -49,17 +71,24 @@ export const generateDrawPlan = async ({
   prompt,
   elements,
   viewport,
+  session,
+  imageDataURL,
+  protectedIds,
+  idScope,
+  stepIdPrefix,
+  abortSignal,
   generate,
   onStep,
   onSummary,
 }: GeneratePlanOptions): Promise<AIDrawPlan> => {
   // 注入了自定义生成函数（测试 / 预览）时不需要真实模型配置
-  const model = generate ? null : getCurrentModel();
-  if (!generate && !model) {
+  const conversation = session ?? createDrawingSession(generate);
+  const { model, history } = conversation;
+  if (!conversation.generate && !model) {
     throw new Error('AI 配置不完整，请先填写 API 地址、Key 和模型名');
   }
 
-  const streamText = await getStreamText(generate);
+  const streamText = await getStreamText(conversation.generate);
 
   // 增量解析：每凑齐一个完整步骤就交给播放器，用户不用等整包 JSON
   let lastSummary: string | null = null;
@@ -67,14 +96,31 @@ export const generateDrawPlan = async ({
     onStep?.(step, index);
   });
 
-  const userPrompt = `${buildCanvasContext(elements, viewport)}
-
-用户需求: ${prompt}`;
+  const input = imageDataURL
+    ? {
+        messages: [
+          ...history,
+          {
+            role: 'user',
+            content: [
+              {
+                type: 'text',
+                text: `${prompt}\n${protectedIds?.length ? '只编辑选区和本次新增内容，保留选区原件，不删除。\n' : ''}本次作品的定位信息：\n${describeArtwork(elements)}`,
+              },
+              { type: 'file', mediaType: 'image/png', data: imageDataURL },
+            ],
+          },
+        ] satisfies ModelMessage[],
+      }
+    : {
+        prompt: `${buildCanvasContext(elements, viewport)}\n\n用户需求: ${prompt}`,
+      };
   const result = streamText({
     // model 仅在真实调用时必有；注入自定义生成器时由调用方负责
     model: model as NonNullable<typeof model>,
     system: STEP_PLAN_SYSTEM_PROMPT,
-    prompt: userPrompt,
+    ...input,
+    abortSignal,
   });
 
   let full = '';
@@ -100,11 +146,33 @@ export const generateDrawPlan = async ({
 
   // 流为空（例如 SDK 重试后）时回退到最终文本
   const text = full.trim() ? full : await result.text;
-  const plan = normalizePlan(extractJson(text));
+  const raw = extractJson(text);
+  const plan = normalizePlan(raw, {
+    idScope,
+    stepIdPrefix,
+    protectedIds,
+    editableIds: imageDataURL
+      ? elements.map((element) => element.id)
+      : undefined,
+  });
+  if (session && !abortSignal?.aborted && plan.steps.length) {
+    const steps = plan.steps.map(({ raw: _raw, ...step }) => step);
+    history.push(
+      { role: 'user', content: prompt },
+      {
+        role: 'assistant',
+        content: JSON.stringify({
+          summary: imageDataURL ? undefined : plan.summary,
+          steps,
+        }),
+      },
+    );
+  }
   // 增量解析器一个都没送出（无流 / 非常规分帧）时，在结束时补齐
-  if (parser.count === 0) {
-    for (const [index, step] of plan.steps.entries()) {
-      onStep?.({ ...step }, index);
+  if (parser.count === 0 && onStep) {
+    const steps = (raw as { steps: unknown[] }).steps;
+    for (const [index, step] of steps.entries()) {
+      onStep?.(step, index);
     }
   }
   return plan;

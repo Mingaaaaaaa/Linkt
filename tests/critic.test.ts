@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
-import { describe, it } from 'vitest';
-import { normalizeCritic } from '../src/canvas/components/ai/frame/critic';
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import { describe, expect, it } from 'vitest';
+import {
+  type DrawingSession,
+  generateDrawPlan,
+} from '../src/canvas/components/ai/frame/aiService';
+import { ADJUST_DRAWING_PROMPT } from '../src/canvas/components/ai/frame/prompt';
 import { snapshotCanvas } from '../src/canvas/components/ai/frame/snapshot';
 
 describe('snapshotCanvas 截图（视觉自检的输入）', () => {
@@ -14,44 +19,61 @@ describe('snapshotCanvas 截图（视觉自检的输入）', () => {
   });
 });
 
-describe('视觉自检结果归一化', () => {
-  it('正常结果原样保留', () => {
-    const r = normalizeCritic({
-      acceptable: false,
-      summary: '鸟嘴过大',
-      issues: [{ problem: '嘴比身子大', fix: '把嘴缩短一半', severity: 'blocker' }],
-    });
-    assert.equal(r.acceptable, false);
-    assert.equal(r.issues.length, 1);
-    assert.equal(r.issues[0].severity, 'blocker');
-    assert.equal(r.summary, '鸟嘴过大');
+it('OpenAI 兼容接口发出连续对话，最新截图以 PNG 传输', async () => {
+  const requests: { role: string; content: unknown }[][] = [];
+  const model = createOpenAICompatible({
+    name: 'fixture',
+    baseURL: 'https://fixture.invalid/v1',
+    fetch: async (_url, init) => {
+      requests.push(JSON.parse(String(init?.body)).messages);
+      const content = JSON.stringify({
+        steps:
+          requests.length === 1
+            ? [
+                {
+                  action: 'create',
+                  elements: [{ type: 'ellipse', ref: 'circle' }],
+                },
+              ]
+            : [],
+      });
+      const chunk = JSON.stringify({
+        choices: [{ index: 0, delta: { content }, finish_reason: 'stop' }],
+      });
+      return new Response(`data: ${chunk}\n\ndata: [DONE]\n\n`, {
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    },
+  })('test-vision');
+  const session: DrawingSession = { model, history: [], generate: undefined };
+  const imageDataURL =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  await generateDrawPlan({
+    session,
+    prompt: '画一个圆',
+    elements: [],
+    idScope: 'first',
   });
-
-  it('没有问题时视为可接受', () => {
-    const r = normalizeCritic({ acceptable: true, issues: [] });
-    assert.equal(r.acceptable, true);
-    assert.deepEqual(r.issues, []);
+  await generateDrawPlan({
+    session,
+    prompt: ADJUST_DRAWING_PROMPT,
+    imageDataURL,
+    elements: [],
+    idScope: 'second',
   });
-
-  it('缺字段 / 类型错误时安全降级', () => {
-    const r = normalizeCritic({ issues: [{ problem: '重复' }, null, {}] });
-    assert.equal(r.issues.length, 1, '只有带 problem 的条目保留');
-    assert.equal(r.issues[0].severity, 'minor', '未知严重度按 minor 处理');
-    assert.equal(r.issues[0].fix, '');
-  });
-
-  it('问题数量被限制在 5 条以内', () => {
-    const many = Array.from({ length: 12 }, (_, i) => ({
-      problem: `问题 ${i}`,
-      fix: 'x',
-      severity: 'minor',
-    }));
-    assert.equal(normalizeCritic({ issues: many }).issues.length, 5);
-  });
-
-  it('完全畸形的输入不抛错', () => {
-    assert.doesNotThrow(() => normalizeCritic(null));
-    assert.doesNotThrow(() => normalizeCritic('not-json'));
-    assert.doesNotThrow(() => normalizeCritic({ issues: 'oops' }));
-  });
+  expect(requests).toHaveLength(2);
+  expect(requests[1].map(({ role }) => role)).toEqual([
+    'system',
+    'user',
+    'assistant',
+    'user',
+  ]);
+  expect(requests[1][1].content).toContain('画一个圆');
+  expect(requests[1][2].content).toContain('ellipse');
+  expect(requests[1][3].content).toContainEqual(
+    expect.objectContaining({
+      type: 'image_url',
+      image_url: expect.objectContaining({ url: imageDataURL }),
+    }),
+  );
 });

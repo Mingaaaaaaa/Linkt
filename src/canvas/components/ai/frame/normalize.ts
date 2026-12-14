@@ -1,4 +1,3 @@
-import { createRandomId } from '../../../ElementUtils';
 import type { ExcalidrawElement } from '../../../types';
 import type {
   AIDrawPlan,
@@ -18,6 +17,7 @@ const VALID_ACTIONS: AIStepAction[] = [
 const VALID_ELEMENT_TYPES: ExcalidrawElement['type'][] = [
   'rectangle',
   'ellipse',
+  'diamond',
   'line',
   'arrow',
   'text',
@@ -26,7 +26,16 @@ const VALID_ELEMENT_TYPES: ExcalidrawElement['type'][] = [
 ];
 
 /** 从元素模板中提取出真正的元素属性（去掉 ref / id 等控制字段） */
-const TEMPLATE_CONTROL_KEYS = new Set(['ref', 'element', 'id']);
+const TEMPLATE_CONTROL_KEYS = new Set([
+  'ref',
+  'element',
+  'id',
+  'isDeleted',
+  'startBinding',
+  'endBinding',
+  'boundElements',
+  'groupIds',
+]);
 
 const pickElementProps = (
   raw: Record<string, unknown>,
@@ -109,7 +118,15 @@ export const defaultNarration = (
  * - 补全 id / 解说 / 动作文案
  * - 把 `elementsId`、`elementId`、`target` 等不同写法统一成 `target`
  */
-export const normalizePlan = (raw: unknown): AIDrawPlan => {
+export const normalizePlan = (
+  raw: unknown,
+  options: {
+    idScope?: string;
+    stepIdPrefix?: string;
+    editableIds?: readonly string[];
+    protectedIds?: readonly string[];
+  } = {},
+): AIDrawPlan => {
   if (!raw || typeof raw !== 'object') {
     throw new Error('AI 返回的数据不是对象');
   }
@@ -119,12 +136,13 @@ export const normalizePlan = (raw: unknown): AIDrawPlan => {
     typeof record.summary === 'string' ? record.summary : 'AI 绘制方案';
   const rawSteps = Array.isArray(record.steps) ? record.steps : [];
 
-  if (rawSteps.length === 0) {
+  if (rawSteps.length === 0 && !options.editableIds) {
     throw new Error('AI 未返回任何绘制步骤');
   }
 
   const steps: AIStep[] = [];
   const refMap = new Map<string, string>(); // ref -> 解析后的 id 引用
+  const editable = new Set(options.editableIds);
 
   rawSteps.forEach((rawStep, index) => {
     if (!rawStep || typeof rawStep !== 'object') return;
@@ -178,7 +196,7 @@ export const normalizePlan = (raw: unknown): AIDrawPlan => {
             ? step.elementsId
             : undefined;
 
-    if (target && refMap.has(target)) target = refMap.get(target);
+    target = resolveRef(target);
 
     // connect 步骤：只关心「从谁连到谁」，几何交给 arrowRouting
     const from = resolveRef(step.from ?? step.source ?? step.start);
@@ -190,30 +208,50 @@ export const normalizePlan = (raw: unknown): AIDrawPlan => {
         ? step.label.trim()
         : undefined;
 
-    if (action === 'connect' && (!from || !to)) {
+    if (
+      action === 'connect' &&
+      (!from ||
+        !to ||
+        (options.idScope && (!editable.has(from) || !editable.has(to))))
+    ) {
       // 连线的两端缺一不可：跳过而不是画一条没有意义的箭头
       return;
     }
 
     if (
       (action === 'update' || action === 'move' || action === 'delete') &&
-      !target
+      (!target || (options.idScope && !editable.has(target)))
     ) {
       // 缺少目标引用的非创建步骤没有意义，跳过
       return;
     }
 
-    const id =
+    const rawId =
       typeof step.id === 'string' && step.id.trim()
-        ? step.id
-        : `${action}-${index}-${createRandomId()}`;
+        ? step.id.trim()
+        : `${action}-${index}`;
+    const id = options.stepIdPrefix ? `${options.stepIdPrefix}${rawId}` : rawId;
 
-    // 登记 create 步骤中的引用，供后续步骤使用
-    for (const template of templates) {
-      const resolvedId =
-        template.id || (template.ref ? `ref-${template.ref}` : undefined);
-      if (template.ref && resolvedId) refMap.set(template.ref, resolvedId);
-      if (resolvedId && !template.id) template.id = resolvedId;
+    if (options.editableIds && action === 'wait') return;
+    if (action === 'delete' && target) {
+      if (options.protectedIds?.includes(target)) return;
+      editable.delete(target);
+    }
+    if (action === 'create') {
+      for (const [position, template] of templates.entries()) {
+        const alias = template.ref || template.id;
+        let resolvedId = template.id || (alias && `ref-${alias}`);
+        if (options.idScope) {
+          const fallback = `new-${options.idScope}-${index}-${position}`;
+          resolvedId = alias ? `ref-${options.idScope}-${alias}` : fallback;
+          if (editable.has(resolvedId)) resolvedId = fallback;
+        }
+        if (!resolvedId) continue;
+        editable.add(resolvedId);
+        if (template.ref) refMap.set(template.ref, resolvedId);
+        if (template.id) refMap.set(template.id, resolvedId);
+        template.id = resolvedId;
+      }
     }
 
     const narration =
@@ -264,7 +302,7 @@ export const normalizePlan = (raw: unknown): AIDrawPlan => {
     });
   });
 
-  if (steps.length === 0) {
+  if (steps.length === 0 && !options.editableIds) {
     throw new Error('AI 返回的步骤均无效，无法播放');
   }
 
@@ -275,6 +313,28 @@ export interface CanvasViewport {
   width: number;
   height: number;
 }
+
+export const describeArtwork = (elements: readonly ExcalidrawElement[]) => {
+  const ids = new Set(elements.map((element) => element.id));
+  const endpoint = (id?: string) => (id && ids.has(id) ? id : undefined);
+  return elements
+    .map((element) =>
+      JSON.stringify({
+        id: element.id,
+        type: element.type,
+        x: Math.round(element.x),
+        y: Math.round(element.y),
+        width: Math.round(element.width),
+        height: Math.round(element.height),
+        backgroundColor: element.backgroundColor,
+        strokeColor: element.strokeColor,
+        text: element.text?.slice(0, 80),
+        from: endpoint(element.startBinding?.elementId),
+        to: endpoint(element.endBinding?.elementId),
+      }),
+    )
+    .join('\n');
+};
 
 /**
  * 在提示词中注入画布上下文。
@@ -295,8 +355,7 @@ export const buildCanvasContext = (
     : '这是**无限画布**，坐标可以为负数，不受屏幕尺寸限制。';
 
   if (live.length === 0) {
-    return `${viewSize}
-当前画布为空，你可以自由构图。建议整体范围不要超过可视区域，以便用户一眼看到。`;
+    return `${viewSize}\n当前画布为空。`;
   }
 
   const brief = live
@@ -327,13 +386,6 @@ export const buildCanvasContext = (
     x2: Math.round(maxX),
     y2: Math.round(maxY),
   };
-  const gap = 80;
-  const suggestions = [
-    `右侧空白区：x >= ${box.x2 + gap}`,
-    `下方空白区：y >= ${box.y2 + gap}`,
-    `左侧空白区：x <= ${box.x1 - gap}（坐标为负也没关系）`,
-    `上方空白区：y <= ${box.y1 - gap}（坐标为负也没关系）`,
-  ];
 
   const more =
     live.length > 40
@@ -345,13 +397,7 @@ export const buildCanvasContext = (
 当前画布已有 ${live.length} 个元素（按层级从下到上）:
 ${brief.join('\n')}${more}
 
-【占用区域】已有内容整体占据的范围是 x ${box.x1}~${box.x2}, y ${box.y1}~${box.y2}。
-这些是以前画的，**要原样保留**——你只负责往上叠加新内容，不要修改或删除它们。
-为了不压住它们，可以把新图形完整放在这些空位里:
-${suggestions.map((s) => `  - ${s}`).join('\n')}
-（如果用户说"放在它旁边"、"和它一起"，就贴着画，不必跑去空白处。）
-
-重复没有关系：用户想要第二只鸟，就再画一只，不要因为"已经有了"而跳过。`;
+【占用区域】已有内容整体占据的范围是 x ${box.x1}~${box.x2}, y ${box.y1}~${box.y2}。未指定位置时可参考这个范围避开已有内容。`;
 };
 
 export const describeAction = (action: AIStepAction): string =>

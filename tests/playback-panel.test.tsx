@@ -83,6 +83,24 @@ afterEach(async () => {
 });
 
 describe('PlaybackPanel 进度呈现', () => {
+  it('倍速菜单独立于窄按钮，展开后右对齐', async () => {
+    const panel = await renderPanel({ status: 'completed', speed: 3 });
+    const trigger = panel.querySelector<HTMLButtonElement>(
+      'button[aria-label="播放速度"]',
+    );
+    if (!trigger) throw new Error('缺少倍速按钮');
+    trigger.getBoundingClientRect = () => new DOMRect(350, 500, 54, 32);
+    await act(async () => trigger.click());
+    const popup = document.querySelector<HTMLElement>('.lk-select2-popup');
+    if (!popup) throw new Error('缺少倍速菜单');
+    const width = Number.parseFloat(popup.style.width);
+    expect(width).toBeGreaterThanOrEqual(88);
+    expect(Number.parseFloat(popup.style.left) + width).toBe(404);
+    expect(popup.querySelector('[aria-selected="true"]')?.textContent).toBe(
+      '3x',
+    );
+  });
+
   it('绘制中不显示进度条，只显示第几步', async () => {
     const el = await renderPanel({ status: 'playing', currentIndex: 1 });
 

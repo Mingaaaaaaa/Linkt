@@ -1,6 +1,10 @@
+import { defaultStrokeColor } from '../../../../ui/theme';
 import { rerouteBoundArrow } from '../../../core/arrowRouting';
 import { createBoundArrow, createText } from '../../../ElementUtils';
-import type { ExcalidrawElement } from '../../../types';
+import type {
+  ExcalidrawElement,
+  NonDeletedExcalidrawElement,
+} from '../../../types';
 import {
   createElementFromAI,
   isHidden,
@@ -126,6 +130,7 @@ export class AIPlanPlayer {
   }[] = [];
   /** 本次会话中由 create 步骤创建的所有元素 id */
   private sessionCreated = new Set<string>();
+  private selectedIds: readonly string[] = [];
   /** 单步模式：执行完这一步后停下来，而不是继续往下播 */
   private stepOnce = false;
 
@@ -181,6 +186,15 @@ export class AIPlanPlayer {
     return this.plan;
   }
 
+  getArtwork() {
+    return [...this.selectedIds, ...this.sessionCreated]
+      .map((id) => this.host?.getElement(id))
+      .filter(
+        (element): element is NonDeletedExcalidrawElement =>
+          !!element && !element.isDeleted,
+      );
+  }
+
   private emit(patch: Partial<PlaybackState> = {}) {
     if (this.destroyed) return;
     this.state = { ...this.state, ...patch };
@@ -207,7 +221,8 @@ export class AIPlanPlayer {
    * 注意是**追加**而不是替换：流式生成与自检修补都会用到它，
    * 替换会把已经播过的步骤丢掉，导致 currentIndex 越界、后续步骤不播放。
    */
-  extend(plan: AIDrawPlan) {
+  extend(plan: AIDrawPlan, selectedIds?: readonly string[]) {
+    if (selectedIds) this.selectedIds = selectedIds;
     const current = this.plan;
     if (!current) {
       this.plan = plan;
@@ -217,7 +232,10 @@ export class AIPlanPlayer {
     const added = plan.steps.filter((step) => !existingIds.has(step.id));
     this.plan = {
       ...current,
-      summary: plan.summary || current.summary,
+      summary:
+        this.state.status === 'completed'
+          ? current.summary
+          : plan.summary || current.summary,
       steps: [...current.steps, ...added],
     };
     this.emit({ total: this.plan.steps.length });
@@ -237,8 +255,13 @@ export class AIPlanPlayer {
   }
 
   /** 载入新的计划，重置进度（不会动画布） */
-  load(plan: AIDrawPlan, host: PlaybackHost) {
+  load(
+    plan: AIDrawPlan,
+    host: PlaybackHost,
+    selectedIds: readonly string[] = [],
+  ) {
     this.abortCurrent();
+    this.selectedIds = selectedIds;
     this.plan = plan;
     this.host = host;
     this.executed = [];
@@ -246,6 +269,7 @@ export class AIPlanPlayer {
     this.sessionCreated = new Set();
     this.emit({
       status: 'idle',
+      awaitingMore: false,
       currentIndex: 0,
       total: plan.steps.length,
       activeIndex: -1,
@@ -381,6 +405,7 @@ export class AIPlanPlayer {
    * 返回保留的步骤数。
    */
   cancel() {
+    this.streaming = false;
     if (!this.plan) return 0;
     if (
       this.state.status === 'completed' ||
@@ -403,6 +428,7 @@ export class AIPlanPlayer {
 
   /** 撤销本次 AI 绘制的所有已完成步骤（逆序回滚画布） */
   rollback() {
+    this.streaming = false;
     if (!this.plan || !this.host) return;
     this.abortCurrent();
     for (let i = this.executed.length - 1; i >= 0; i--) {
@@ -432,7 +458,9 @@ export class AIPlanPlayer {
 
   /** 确认保留结果，释放回滚记录 */
   commit() {
+    this.streaming = false;
     this.abortCurrent();
+    this.selectedIds = [];
     this.executed = [];
     this.undoneStack = [];
     this.sessionCreated.clear();
@@ -754,6 +782,11 @@ export class AIPlanPlayer {
       const animatable: DrawTrack[] = [];
       const createdElements: ExcalidrawElement[] = [];
       for (const template of templates) {
+        if (template.id) {
+          const existing = host.getElement(template.id);
+          if (existing && !existing.isDeleted)
+            throw new Error('绘图元素 ID 已被占用');
+        }
         const element = createElementFromAI(
           template as unknown as Record<string, unknown>,
           makeElementId(),
@@ -992,7 +1025,7 @@ export class AIPlanPlayer {
       [0, 0],
       [arrow.width, arrow.height],
     ];
-    const mid = points[Math.floor(points.length / 2)] ?? points[0];
+    const mid = polylineMidpoint(points);
     const label = createText(0, 0, 0, 0, {
       id: this.requireHost().createId?.() ?? makeElementId(),
       text,
@@ -1001,12 +1034,17 @@ export class AIPlanPlayer {
       roughness: 0,
       strokeWidth: 1,
     } as Partial<ExcalidrawElement>);
-    const width = Math.max(24, text.length * 10);
-    const height = 20;
+    const width = Math.max(28, estimateLabelWidth(text));
+    const height = 22;
     label.width = width;
     label.height = height;
-    label.x = arrow.x + mid[0] - width / 2;
-    label.y = arrow.y + mid[1] - height - 8;
+    if (mid.vertical) {
+      label.x = arrow.x + mid.x + 10;
+      label.y = arrow.y + mid.y - height / 2;
+    } else {
+      label.x = arrow.x + mid.x - width / 2;
+      label.y = arrow.y + mid.y - height - 8;
+    }
     return label;
   }
 
@@ -1294,6 +1332,7 @@ export class AIPlanPlayer {
     }
     this.emit({
       status: 'completed',
+      awaitingMore: false,
       activeIndex: -1,
       progress: 1,
       pen: null,
@@ -1339,10 +1378,55 @@ const tipAt = (track: DrawTrack, eased: number): Pt => {
  * connect 步骤的箭头样式。模型只需表达语义，样式给一套稳妥的默认值；
  * `changes` 里显式给出的颜色等仍可覆盖。
  */
+const estimateLabelWidth = (text: string): number => {
+  let width = 0;
+  for (const ch of text) {
+    width += ch.charCodeAt(0) > 255 ? 16 : 9;
+  }
+  return width + 8;
+};
+
+/** 沿折线总长度取几何中点，并判断中点所在段是否为竖直段 */
+const polylineMidpoint = (
+  points: Array<[number, number]>,
+): { x: number; y: number; vertical: boolean } => {
+  if (points.length === 0) return { x: 0, y: 0, vertical: false };
+  if (points.length === 1) {
+    return { x: points[0][0], y: points[0][1], vertical: false };
+  }
+  let total = 0;
+  const segLens: number[] = [];
+  for (let i = 1; i < points.length; i++) {
+    const len = Math.hypot(
+      points[i][0] - points[i - 1][0],
+      points[i][1] - points[i - 1][1],
+    );
+    segLens.push(len);
+    total += len;
+  }
+  const half = total / 2;
+  let walked = 0;
+  for (let i = 0; i < segLens.length; i++) {
+    const len = segLens[i];
+    if (walked + len >= half || i === segLens.length - 1) {
+      const ratio = len > 1e-6 ? (half - walked) / len : 0.5;
+      const a = points[i];
+      const b = points[i + 1];
+      return {
+        x: a[0] + (b[0] - a[0]) * ratio,
+        y: a[1] + (b[1] - a[1]) * ratio,
+        vertical: Math.abs(b[1] - a[1]) > Math.abs(b[0] - a[0]),
+      };
+    }
+    walked += len;
+  }
+  return { x: points[0][0], y: points[0][1], vertical: false };
+};
+
 const actionArrowStyle = (step: AIStep) => {
   const changes = (step.changes ?? {}) as Partial<ExcalidrawElement>;
   return {
-    strokeColor: '#1e1e1e',
+    strokeColor: defaultStrokeColor(),
     strokeWidth: 2,
     roughness: 0,
     seed: Math.floor(Math.random() * 2 ** 31),

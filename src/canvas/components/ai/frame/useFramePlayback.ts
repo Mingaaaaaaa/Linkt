@@ -1,12 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useCanvasStore } from '../../../../store';
 import type { ExcalidrawElement } from '../../../types';
+import { getAutoAdjustRounds } from '../config';
 import type { GeneratePlanOptions } from './aiService';
-import { generateDrawPlan } from './aiService';
-import { type CriticResult, runVisualCritic } from './critic';
+import {
+  createDrawingSession,
+  type DrawingSession,
+  generateDrawPlan,
+} from './aiService';
 import { markVisible } from './elementFactory';
 import { normalizePlan } from './normalize';
 import { AIPlanPlayer } from './player';
+import { ADJUST_DRAWING_PROMPT } from './prompt';
 import { snapshotCanvas } from './snapshot';
 import type {
   AIDrawPlan,
@@ -15,7 +20,7 @@ import type {
   PlaybackHost,
   PlaybackState,
 } from './types';
-import { artworkBounds, maybeCenter } from './viewport';
+import { animateScrollTo, artworkBounds, maybeCenter } from './viewport';
 
 export interface CollaborationBridge {
   isConnected: () => boolean;
@@ -73,6 +78,10 @@ export const useFramePlayback = ({
 
   const collaborationRef = useRef(collaboration);
   collaborationRef.current = collaboration;
+  const planAbortRef = useRef<AbortController | null>(null);
+  const planRunIdRef = useRef(0);
+  const criticAbortRef = useRef<AbortController | null>(null);
+  const panCancelRef = useRef<(() => void) | null>(null);
 
   if (!playerRef.current) {
     playerRef.current = new AIPlanPlayer();
@@ -117,6 +126,11 @@ export const useFramePlayback = ({
   useEffect(() => {
     const player = getPlayer();
     return () => {
+      planRunIdRef.current += 1;
+      planAbortRef.current?.abort();
+      planAbortRef.current = null;
+      panCancelRef.current?.();
+      panCancelRef.current = null;
       player.destroy();
       playerRef.current = null;
     };
@@ -124,6 +138,37 @@ export const useFramePlayback = ({
 
   /** 本次播放是否已经打开过历史批次 */
   const batchOpenRef = useRef(false);
+
+  /** 平滑把视口平移到目标位置；若用户中途手动拖拽/缩放，立即让出控制权 */
+  const smoothPanTo = useCallback((targetX: number, targetY: number) => {
+    panCancelRef.current?.();
+    const initial = useCanvasStore.getState();
+    let expectedX = initial.scrollX;
+    let expectedY = initial.scrollY;
+    panCancelRef.current = animateScrollTo({
+      fromX: initial.scrollX,
+      fromY: initial.scrollY,
+      toX: targetX,
+      toY: targetY,
+      durationMs: 420,
+      onStep: (x, y) => {
+        const cur = useCanvasStore.getState();
+        if (
+          Math.abs(cur.scrollX - expectedX) > 2 ||
+          Math.abs(cur.scrollY - expectedY) > 2
+        ) {
+          return false;
+        }
+        expectedX = x;
+        expectedY = y;
+        cur.setScrollPosition(x, y);
+        return true;
+      },
+      onDone: () => {
+        panCancelRef.current = null;
+      },
+    });
+  }, []);
 
   const host = useMemo<PlaybackHost>(() => {
     const store = () => useCanvasStore.getState();
@@ -159,7 +204,7 @@ export const useFramePlayback = ({
           },
           viewport,
         );
-        if (next) state.setScrollPosition(next.scrollX, next.scrollY);
+        if (next) smoothPanTo(next.scrollX, next.scrollY);
       },
       onArtworkComplete: (ids) => {
         // 画完检查可见性：模型给的坐标可能落在视口外，
@@ -181,11 +226,11 @@ export const useFramePlayback = ({
           viewport,
         );
         if (next) {
-          state.setScrollPosition(next.scrollX, next.scrollY);
+          smoothPanTo(next.scrollX, next.scrollY);
         }
       },
     };
-  }, []);
+  }, [smoothPanTo]);
 
   const openBatch = useCallback(() => {
     if (batchOpenRef.current) return;
@@ -210,15 +255,25 @@ export const useFramePlayback = ({
 
   /** 生成绘制计划并开始播放 */
   const start = useCallback(
-    async (prompt: string) => {
+    async (prompt: string, editIds?: readonly string[]) => {
       const player = getPlayer();
-      intentRef.current = prompt;
-      // 新一轮绘制：清掉上一轮的自检结论，并允许本轮完成后自动再检
-      autoCritiquedRef.current = false;
-      setCritic(null);
-      setCriticError(null);
+      // 作废上一次可能在途的构思请求与视觉自检，避免写入新一轮绘制
+      const planRunId = ++planRunIdRef.current;
+      planAbortRef.current?.abort();
+      const planController = new AbortController();
+      planAbortRef.current = planController;
+      const stillPlanning = () =>
+        planRunIdRef.current === planRunId && !planController.signal.aborted;
+
+      criticRunIdRef.current += 1;
+      criticAbortRef.current?.abort();
+      criticAbortRef.current = null;
+      critiquingRef.current = false;
+      setIsCritiquing(false);
       setError(null);
+      setFeedback(null);
       setIsLoading(true);
+      autoCritiquedRef.current = false;
       // 上一次任务若还在播放，先停止并保留其已完成部分
       if (
         player.getState().status === 'playing' ||
@@ -228,7 +283,12 @@ export const useFramePlayback = ({
         closeBatch();
       }
       setLastPrompt(prompt);
+      selectedRef.current = editIds;
       try {
+        const session = createDrawingSession(
+          debugGenerateRef.current ?? undefined,
+        );
+        sessionRef.current = session;
         const elements = useCanvasStore.getState().elements;
         /**
          * AI 开始画之前的画布。重画时回到这里，避免上一版残留的元素
@@ -245,14 +305,62 @@ export const useFramePlayback = ({
         let lastDelivered = 0;
         let started = false;
         let planSummary: string | null = null;
+        // 每次绘制独立生成 ref 作用域，避免同一画布多轮 AI 绘制产生重复元素 ID
+        const idScope = Math.random().toString(36).slice(2, 7);
+
+        if (editIds) {
+          const scene = useCanvasStore.getState().scene;
+          const selected = scene
+            .getNonDeletedElements()
+            .filter(
+              (element) => editIds.includes(element.id) && !element.locked,
+            );
+          if (!selected.length || selected.length !== editIds.length) {
+            throw new Error('选区已变化，请重新选择要编辑的图形');
+          }
+          const shot = await snapshotCanvas(selected);
+          if (!stillPlanning()) return;
+          if (!shot) throw new Error('未能生成选区截图');
+          const editPlan = await generateDrawPlan({
+            session,
+            prompt,
+            imageDataURL: shot.dataURL,
+            elements: selected,
+            idScope,
+            protectedIds: editIds,
+            abortSignal: planController.signal,
+          });
+          if (!stillPlanning()) return;
+          if (
+            selected.some(
+              (element) =>
+                useCanvasStore.getState().scene.getElementById(element.id) !==
+                element,
+            )
+          ) {
+            throw new Error('选区已变化，未应用这次修改');
+          }
+          if (!editPlan.steps.length) {
+            autoCritiquedRef.current = true;
+            setFeedback('本次没有修改，可继续补充要求。');
+          }
+          openBatch();
+          player.load(editPlan, host, editIds);
+          player.play();
+          return;
+        }
 
         const absorb = (rawSteps: unknown[]) => {
+          if (!stillPlanning()) return;
           let candidate: AIDrawPlan;
           try {
-            candidate = normalizePlan({
-              summary: planSummary ?? 'AI 绘制方案',
-              steps: rawSteps,
-            });
+            candidate = normalizePlan(
+              {
+                summary: planSummary ?? 'AI 绘制方案',
+                steps: rawSteps,
+              },
+              { idScope },
+            );
           } catch {
             return; // 还不是可用的前缀
           }
@@ -283,11 +391,14 @@ export const useFramePlayback = ({
               const s = useCanvasStore.getState();
               return { width: s.width, height: s.height };
             })(),
-            generate: debugGenerateRef.current ?? undefined,
+            idScope,
+            session,
+            abortSignal: planController.signal,
             onSummary: (summary) => {
               planSummary = summary;
             },
             onStep: (step) => {
+              if (!stillPlanning()) return;
               rawSteps.push(step);
               absorb(rawSteps);
             },
@@ -295,6 +406,7 @@ export const useFramePlayback = ({
         } finally {
           player.setStreaming(false);
         }
+        if (!stillPlanning()) return;
 
         // 兜底：流式没能驱动播放（例如解析器一个都没送出）时按完整计划播放
         if (!started) {
@@ -308,6 +420,7 @@ export const useFramePlayback = ({
         }
         void latest;
       } catch (err) {
+        if (!stillPlanning()) return;
         console.error('生成 AI 绘制计划失败:', err);
         const message =
           err instanceof Error ? err.message : 'AI 服务暂时不可用，请稍后再试';
@@ -319,7 +432,12 @@ export const useFramePlayback = ({
         }
         player.load({ summary: message, steps: [] }, host);
       } finally {
-        setIsLoading(false);
+        if (planAbortRef.current === planController) {
+          planAbortRef.current = null;
+        }
+        if (planRunIdRef.current === planRunId) {
+          setIsLoading(false);
+        }
       }
     },
     [host, openBatch, closeBatch, getPlayer],
@@ -389,19 +507,14 @@ export const useFramePlayback = ({
     player.next();
   }, [openBatch, getPlayer]);
 
-  /** 拖动进度条：跳到指定帧（可直接前后调整） */
-  // ---- 视觉自检 ----
-  /** 用户最近一次绘制的需求，供自检判断"画出来的是不是这个" */
-  const intentRef = useRef<string | null>(null);
-  const [critic, setCritic] = useState<CriticResult | null>(null);
+  const sessionRef = useRef<DrawingSession | null>(null);
+  const selectedRef = useRef<readonly string[] | undefined>(undefined);
+  const [feedback, setFeedback] = useState<string | null>(null);
   const [isCritiquing, setIsCritiquing] = useState(false);
   /** 同步锁：useState 在同一个事件循环里读不到最新值，连点会穿透 */
   const critiquingRef = useRef(false);
   /** 每次运行一个 id，卸载/取消时用它作废在途请求 */
   const criticRunIdRef = useRef(0);
-  const [criticError, setCriticError] = useState<string | null>(null);
-  /** 已完成的自检轮次，避免每次重播都重复检查 */
-  const criticDoneRef = useRef(0);
 
   /** 拖动开始前的画布快照，松手时用来记一条撤销 */
   const seekSnapshotRef = useRef<ExcalidrawElement[] | null>(null);
@@ -452,12 +565,28 @@ export const useFramePlayback = ({
 
   /** 停止播放：保留已完成步骤，并关闭历史上的批次 */
   const cancel = useCallback(() => {
+    planRunIdRef.current += 1;
+    planAbortRef.current?.abort();
+    planAbortRef.current = null;
+    setIsLoading(false);
     getPlayer().cancel();
     closeBatch();
   }, [closeBatch, getPlayer]);
 
   /** 撤销本次 AI 绘制的全部结果 */
   const rollback = useCallback(() => {
+    sessionRef.current = null;
+    planRunIdRef.current += 1;
+    planAbortRef.current?.abort();
+    planAbortRef.current = null;
+    criticRunIdRef.current += 1;
+    criticAbortRef.current?.abort();
+    criticAbortRef.current = null;
+    critiquingRef.current = false;
+    setIsCritiquing(false);
+    setIsLoading(false);
+    panCancelRef.current?.();
+    panCancelRef.current = null;
     const player = getPlayer();
     // 先关闭批次，否则回滚操作不会进入历史
     const batchOpen = batchOpenRef.current;
@@ -471,13 +600,30 @@ export const useFramePlayback = ({
 
   /** 保留结果 */
   const commit = useCallback(() => {
+    sessionRef.current = null;
+    criticAbortRef.current?.abort();
+    critiquingRef.current = false;
+    setIsCritiquing(false);
     getPlayer().commit();
     closeBatch();
     setPlan(null);
   }, [closeBatch, getPlayer]);
 
-  /** 关闭面板：若仍在播放则停止并保留结果 */
+  /** 关闭面板：若仍在构思/播放/微调，则立刻中止并保留已完成结果 */
   const close = useCallback(() => {
+    sessionRef.current = null;
+    planRunIdRef.current += 1;
+    planAbortRef.current?.abort();
+    planAbortRef.current = null;
+    criticRunIdRef.current += 1;
+    criticAbortRef.current?.abort();
+    criticAbortRef.current = null;
+    critiquingRef.current = false;
+    setIsCritiquing(false);
+    setIsLoading(false);
+    setError(null);
+    panCancelRef.current?.();
+    panCancelRef.current = null;
     const player = getPlayer();
     const status = player.getState().status;
     if (status === 'playing' || status === 'paused') {
@@ -532,37 +678,37 @@ export const useFramePlayback = ({
     };
   }, [getPlayer, host, openBatch]);
 
-  /**
-   * 让模型检查刚画完的图。
-   * 只报告问题，不自动修改：用户看到问题描述后决定是否让 AI 修。
-   * 失败时静默记录，不打断绘制流程。
-   */
-  /**
-   * 把自检发现的问题转成一段新的绘图计划并播放。
-   *
-   * 不直接改画布：走播放器意味着这些"修复"也会逐帧画出来、能撤销、能回看——
-   * 用户能看见 AI 在自我修正，这正是逐帧架构的价值。
-   */
   const applyFixes = useCallback(
-    async (result: CriticResult, signal?: AbortSignal) => {
+    async (session: DrawingSession, signal: AbortSignal, request?: string) => {
       const player = getPlayer();
-      const issues = result.issues.filter((issue) => issue.fix);
-      if (issues.length === 0) return;
+      const elements = player.getArtwork();
+      if (!elements.length) return false;
+      const unchanged = () => {
+        const current = player.getArtwork();
+        return (
+          !signal.aborted &&
+          player.getState().status === 'completed' &&
+          current.length === elements.length &&
+          current.every((element, index) => element === elements[index])
+        );
+      };
+      const shot = await snapshotCanvas(elements);
+      if (!shot || !unchanged()) return false;
 
-      const instruction = [
-        '请修正下面这些问题，只在必要时改动画布上的元素：',
-        ...issues.map(
-          (issue, i) => `${i + 1}. ${issue.problem} → ${issue.fix}`,
-        ),
-      ].join('\n');
-
+      const fixPrefix = `fix-${Date.now().toString(36)}-`;
+      const turn = { ...session, history: [...session.history] };
       const plan = await generateDrawPlan({
-        prompt: instruction,
-        elements: useCanvasStore.getState().getNonDeletedElements(),
+        session: turn,
+        prompt: request ?? ADJUST_DRAWING_PROMPT,
+        protectedIds: selectedRef.current,
+        imageDataURL: shot.dataURL,
+        elements,
+        idScope: fixPrefix,
+        stepIdPrefix: fixPrefix,
+        abortSignal: signal,
       });
       // 生成期间用户可能已经取消/关闭：不要再动播放器
-      if (signal?.aborted) return;
-      if (plan.steps.length === 0) return;
+      if (!unchanged() || plan.steps.length === 0) return false;
 
       // 接在现有计划后面「续播」，绝不调 play()：
       // play() 在完成后会 restart()，把画布撤销回起点重播，等于清空用户的作品。
@@ -574,22 +720,10 @@ export const useFramePlayback = ({
       await new Promise<void>((resolve) => {
         const timeoutMs = 180_000;
         const startedAt = Date.now();
-        let wasPlaying = false;
         const timer = setInterval(() => {
-          if (signal?.aborted) {
-            clearInterval(timer);
-            resolve();
-            return;
-          }
-          const status = player.getState().status;
-          if (status === 'playing') wasPlaying = true;
-          // paused 有两种：用户主动暂停（当接管处理）与流式等待（继续等）
-          const userPaused = status === 'paused' && wasPlaying;
           const done =
-            status === 'completed' ||
-            status === 'error' ||
-            status === 'idle' ||
-            userPaused ||
+            signal.aborted ||
+            player.getState().status !== 'playing' ||
             Date.now() - startedAt > timeoutMs;
           if (done) {
             clearInterval(timer);
@@ -597,6 +731,10 @@ export const useFramePlayback = ({
           }
         }, 200);
       });
+      if (signal.aborted || player.getState().status !== 'completed')
+        return false;
+      session.history = turn.history;
+      return true;
     },
     [getPlayer],
   );
@@ -605,82 +743,51 @@ export const useFramePlayback = ({
   useEffect(
     () => () => {
       criticRunIdRef.current += 1;
+      criticAbortRef.current?.abort();
+      criticAbortRef.current = null;
       critiquingRef.current = false;
     },
     [],
   );
 
-  /**
-   * 自动修正的轮数。
-   *
-   * 每轮都要「重新调用模型生成修复计划 + 逐帧播放」，很慢。
-   * 实践上第一轮就能解决大部分问题，所以默认只跑 1 轮；
-   * 想看更多轮可以手动再点「检查并修正」。
-   */
-  const maxRounds = 1;
-
-  /**
-   * 让模型检查画面，并可选地自动修复。
-   *
-   * 单轮：只报告问题。
-   * 多轮（autoFix）：每轮把问题转成新的绘图步骤追加播放，然后重新截图检查，
-   * 直到模型认为没问题或用完轮次。所有修复都走播放器，因此可撤销、可回看。
-   */
   const runCritic = useCallback(
-    async (options: { autoFix?: boolean; silent?: boolean } = {}) => {
+    async (session: DrawingSession, maxRounds: number, request?: string) => {
       // 同步锁：拦住在同一次渲染里连续点击
       if (critiquingRef.current) return;
       critiquingRef.current = true;
       const runId = ++criticRunIdRef.current;
-      const stillCurrent = () => criticRunIdRef.current === runId;
+      criticAbortRef.current?.abort();
+      const controller = new AbortController();
+      criticAbortRef.current = controller;
+      const stillCurrent = () =>
+        criticRunIdRef.current === runId && !controller.signal.aborted;
 
       setIsCritiquing(true);
-      setCriticError(null);
-      setCritic(null);
+      setFeedback(null);
       try {
-        const rounds = options.autoFix ? maxRounds : 1;
-        for (let round = 1; round <= rounds; round++) {
+        for (let round = 0; round < maxRounds; round++) {
           if (!stillCurrent()) return;
-          const elements = useCanvasStore.getState().getNonDeletedElements();
-          const shot = await snapshotCanvas(elements);
-          if (!stillCurrent()) return;
-          if (!shot) {
-            setCriticError('画布还是空的，没有可检查的内容');
-            return;
+          if (!(await applyFixes(session, controller.signal, request))) {
+            if (request && stillCurrent())
+              setFeedback('本次没有修改，可继续补充要求。');
+            break;
           }
-
-          const result = await runVisualCritic({
-            imageDataURL: shot.dataURL,
-            elements,
-            intent: intentRef.current ?? undefined,
-          });
-          if (!stillCurrent()) return;
-          setCritic(result);
-
-          if (result.acceptable || !options.autoFix || round === rounds) break;
-          if (result.issues.length === 0) break;
-
-          // 把问题转成修复步骤续播出来；中途取消会立刻返回
-          await applyFixes(result, {
-            get aborted() {
-              return !stillCurrent();
-            },
-          } as AbortSignal);
         }
-        if (stillCurrent()) criticDoneRef.current += 1;
       } catch (error) {
-        // 自动自检失败时保持安静：常见原因是当前模型不支持图片输入，
-        // 这种情况下不应该在画完后弹一个用户看不懂的错误。
-        if (stillCurrent() && !options.silent) {
-          setCriticError(
-            error instanceof Error ? error.message : '自检失败，请稍后再试',
+        if (stillCurrent() && request)
+          setFeedback(
+            error instanceof Error ? error.message : '修改失败，请重试',
           );
-        }
+        else if (stillCurrent() && import.meta.env.DEV)
+          console.warn('看图微调未完成', error);
       } finally {
         // 只有仍是当前运行才复位，避免旧运行把新的锁打开
         if (stillCurrent()) {
           critiquingRef.current = false;
           setIsCritiquing(false);
+        }
+        if (criticAbortRef.current === controller) {
+          criticAbortRef.current = null;
         }
       }
     },
@@ -701,27 +808,76 @@ export const useFramePlayback = ({
     // 必须有内容才检查
     if (player.getExecutedCount() === 0) return;
     autoCritiquedRef.current = true;
-    void runCritic({ autoFix: true, silent: true });
+    const session = sessionRef.current;
+    const maxRounds = getAutoAdjustRounds();
+    if (session && maxRounds > 0) void runCritic(session, maxRounds);
   }, [state.status, getPlayer, runCritic]);
 
-  /** 用户随时可以打断修正：停止播放并结束自检 */
+  const followUp = useCallback(
+    async (message: string) => {
+      const session = sessionRef.current;
+      if (
+        !session ||
+        !message.trim() ||
+        getPlayer().getState().status !== 'completed'
+      )
+        return;
+      await runCritic(session, 1, message.trim());
+    },
+    [getPlayer, runCritic],
+  );
+
+  /** 用户随时可以打断修正：立刻中止后台请求并直接保留当前画面 */
   const cancelCritic = useCallback(() => {
     criticRunIdRef.current += 1;
+    criticAbortRef.current?.abort();
+    criticAbortRef.current = null;
     critiquingRef.current = false;
     setIsCritiquing(false);
     const player = getPlayer();
-    if (player.getState().status === 'playing') player.pause();
-  }, [getPlayer]);
+    if (player.getState().status === 'playing') player.cancel();
+    commit();
+  }, [commit, getPlayer]);
+
+  const playTurn = useCallback(
+    (
+      next: AIDrawPlan,
+      ids: string[],
+      session: DrawingSession,
+      controller?: AbortController,
+    ) => {
+      const player = getPlayer();
+      closeBatch();
+      player.commit();
+      planAbortRef.current = controller ?? null;
+      player.setStreaming(!!controller);
+      autoCritiquedRef.current = false;
+      selectedRef.current = ids;
+      sessionRef.current = session;
+      setLastPrompt(null);
+      openBatch();
+      player.load(next, host, ids);
+      player.play();
+    },
+    [getPlayer, host, closeBatch, openBatch],
+  );
 
   return {
     player: getPlayer(),
-    critic,
+    playTurn,
+    finishStream: (controller: AbortController, ids: string[]) => {
+      if (planAbortRef.current !== controller) return;
+      planAbortRef.current = null;
+      selectedRef.current = ids;
+      getPlayer().setStreaming(false);
+    },
+    followUp,
+    feedback,
     cancelCritic,
     isCritiquing,
-    criticError,
-    runCritic,
     /** 可重画：已经有需求，且当前没有在生成中 */
-    canRegenerate: !!lastPrompt && !isLoading,
+    canRegenerate:
+      !!lastPrompt && !isLoading && !selectedRef.current && !isCritiquing,
     lastPrompt,
     regenerate,
     undoRegenerate,
