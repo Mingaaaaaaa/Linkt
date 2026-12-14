@@ -1,5 +1,18 @@
 import type { RoughSVG } from 'roughjs/bin/svg';
-import { loadRough, Renderer } from '../Renderer';
+import { resolveCanvasBackground } from '../../ui/theme';
+
+import {
+  arrowHalfAngle,
+  arrowLength,
+  isDrawable,
+  loadRough,
+  type PaintTarget,
+  paintElement,
+  Renderer,
+  strokeAlphaForOpacity,
+  textLayout,
+  traceStroke,
+} from '../Renderer';
 import type {
   AppState,
   ExcalidrawElement,
@@ -25,46 +38,7 @@ interface ExportOptions {
   exportScale?: number;
   exportWithoutSelection?: boolean;
   filename?: string;
-  format?: string;
 }
-
-// 通用的准备导出函数
-const prepareElementsForExport = (
-  options: ExportOptions,
-): {
-  elements: readonly NonDeletedExcalidrawElement[];
-  scale: number;
-  padding: number;
-} => {
-  const {
-    elements,
-    exportWithoutSelection = false,
-    exportPadding = 10,
-    exportScale = 1,
-  } = options;
-
-  // 获取要导出的元素 - 所有元素或选中的元素
-  let elementsToExport = elements;
-  const selectedElementIds = options.appState.selectedElementIds;
-  const hasSelection = Object.keys(selectedElementIds).length > 0;
-
-  if (hasSelection && !exportWithoutSelection) {
-    elementsToExport = elements.filter(
-      (element) => selectedElementIds[element.id],
-    );
-  }
-
-  // 为空则返回空数据
-  if (elementsToExport.length === 0) {
-    return { elements: [], scale: exportScale, padding: exportPadding };
-  }
-
-  return {
-    elements: elementsToExport,
-    scale: exportScale,
-    padding: exportPadding,
-  };
-};
 
 /**
  * Bounding box (in scene units) of the elements being exported, expanded by `padding`.
@@ -81,10 +55,34 @@ export const exportBounds = (
   let maxX = -Infinity;
   let maxY = -Infinity;
   for (const element of elements) {
-    if (element.x < minX) minX = element.x;
-    if (element.y < minY) minY = element.y;
-    if (element.x + element.width > maxX) maxX = element.x + element.width;
-    if (element.y + element.height > maxY) maxY = element.y + element.height;
+    const { x, y, width, height, angle, points } = element;
+    if (!angle && !points?.length) {
+      minX = Math.min(minX, x, x + width);
+      minY = Math.min(minY, y, y + height);
+      maxX = Math.max(maxX, x, x + width);
+      maxY = Math.max(maxY, y, y + height);
+      continue;
+    }
+    const cosine = Math.cos(angle || 0),
+      sine = Math.sin(angle || 0);
+    const vertices = points?.length
+      ? points
+      : [
+          [0, 0],
+          [width, 0],
+          [width, height],
+          [0, height],
+        ];
+    for (const [localX, localY] of vertices) {
+      const deltaX = localX - width / 2,
+        deltaY = localY - height / 2;
+      const sceneX = x + width / 2 + deltaX * cosine - deltaY * sine;
+      const sceneY = y + height / 2 + deltaX * sine + deltaY * cosine;
+      minX = Math.min(minX, sceneX);
+      minY = Math.min(minY, sceneY);
+      maxX = Math.max(maxX, sceneX);
+      maxY = Math.max(maxY, sceneY);
+    }
   }
   return {
     x: minX - padding,
@@ -94,403 +92,243 @@ export const exportBounds = (
   };
 };
 
-// 计算导出图像的区域和尺寸
-const getExportSize = (
-  elements: readonly NonDeletedExcalidrawElement[],
+const svgNS = 'http://www.w3.org/2000/svg';
+
+export function prepareScene(
+  elements: ExportOptions['elements'],
   padding: number,
-): { x: number; y: number; width: number; height: number } => {
-  return exportBounds(elements, padding) ?? { x: 0, y: 0, width: 0, height: 0 };
-};
+  selected?: ExportAppState['selectedElementIds'],
+) {
+  const selectedOnly = selected && Object.values(selected).some(Boolean);
+  const visible = elements.filter(
+    (element) => isDrawable(element) && (!selectedOnly || selected[element.id]),
+  );
+  const bounds = exportBounds(visible, padding);
+  return bounds ? { elements: visible, bounds } : null;
+}
 
-// 公共的渲染函数：准备图像渲染所需画布和SVG
-const prepareRendering = (
-  options: ExportOptions,
-): {
-  canvas?: HTMLCanvasElement;
-  svg?: SVGSVGElement;
-  svgNS?: string;
-  roughSVG?: RoughSVG;
-  exportArea: { x: number; y: number; width: number; height: number };
-  elementsToExport: readonly NonDeletedExcalidrawElement[];
-  exportAppState: ExportAppState;
-  scale: number;
-} => {
-  const { exportBackground, appState } = options;
-  const {
-    elements: elementsToExport,
-    scale,
-    padding,
-  } = prepareElementsForExport(options);
+type Scene = NonNullable<ReturnType<typeof prepareScene>>;
 
-  if (elementsToExport.length === 0) {
-    throw new Error('没有可导出的元素');
-  }
+function exportScene(options: ExportOptions) {
+  const scene = prepareScene(
+    options.elements,
+    options.exportPadding ?? 10,
+    options.exportWithoutSelection
+      ? undefined
+      : options.appState.selectedElementIds,
+  );
+  if (!scene) throw new Error('没有可导出的元素');
+  return scene;
+}
 
-  // 计算导出区域
-  const exportArea = getExportSize(elementsToExport, padding);
-
-  // 创建通用的应用状态，调整坐标系使选中区域居中
-  const exportAppState = {
-    ...appState,
-    scrollX: -exportArea.x * scale,
-    scrollY: -exportArea.y * scale,
+export async function renderSceneCanvas(
+  { elements, bounds }: Scene,
+  requestedScale: number,
+  viewBackgroundColor: string,
+  maxSize = Infinity,
+) {
+  const scale = Math.min(
+    requestedScale,
+    maxSize / Math.max(bounds.width, bounds.height),
+  );
+  const canvas = document.createElement('canvas');
+  const pixels = (size: number) =>
+    Math.max(1, Math.min(maxSize, Math.ceil(size * scale)));
+  canvas.width = pixels(bounds.width);
+  canvas.height = pixels(bounds.height);
+  await Renderer.renderSnapshot(canvas, elements, {
+    scrollX: -bounds.x * scale,
+    scrollY: -bounds.y * scale,
     zoom: { value: scale },
-    viewBackgroundColor: exportBackground
-      ? appState.viewBackgroundColor
-      : 'transparent',
+    viewBackgroundColor,
     selectedElementIds: {},
     showGrid: false,
-    exportBackground,
-  };
+  });
+  return canvas;
+}
 
-  // 根据输出类型不同，准备不同的渲染目标
-  if (options.format === 'png' || !options.format) {
-    // 创建临时画布 - 不添加到DOM
-    const tempCanvas = document.createElement('canvas');
-    tempCanvas.width = exportArea.width * scale;
-    tempCanvas.height = exportArea.height * scale;
-    // 确保canvas不会被意外显示
-    tempCanvas.style.position = 'absolute';
-    tempCanvas.style.opacity = '0';
-    tempCanvas.style.pointerEvents = 'none';
-    tempCanvas.style.zIndex = '-9999';
-    tempCanvas.style.top = '-9999px';
-    tempCanvas.style.left = '-9999px';
-
-    return {
-      canvas: tempCanvas,
-      exportArea,
-      elementsToExport,
-      exportAppState,
-      scale,
-    };
-  } else if (options.format === 'svg') {
-    // 创建SVG文档 - 不添加到DOM
-    const svgNS = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(svgNS, 'svg');
-    svg.setAttribute('width', `${exportArea.width * scale}`);
-    svg.setAttribute('height', `${exportArea.height * scale}`);
-    svg.setAttribute(
-      'viewBox',
-      `0 0 ${exportArea.width * scale} ${exportArea.height * scale}`,
-    );
-    // 确保SVG不会被意外显示
-    svg.style.position = 'absolute';
-    svg.style.opacity = '0';
-    svg.style.pointerEvents = 'none';
-    svg.style.zIndex = '-9999';
-    svg.style.top = '-9999px';
-    svg.style.left = '-9999px';
-
-    // 设置背景色
-    if (exportBackground) {
-      const background = document.createElementNS(svgNS, 'rect');
-      background.setAttribute('width', '100%');
-      background.setAttribute('height', '100%');
-      background.setAttribute('fill', appState.viewBackgroundColor);
-      svg.appendChild(background);
-    }
-
-    return {
-      svg,
-      svgNS,
-      exportArea,
-      elementsToExport,
-      exportAppState,
-      scale,
-    };
-  }
-
-  throw new Error(`不支持的格式: ${options.format}`);
-};
-
-// 渲染SVG元素
+const arrowBack = -arrowLength * Math.cos(arrowHalfAngle);
+const arrowSide = arrowLength * Math.sin(arrowHalfAngle);
+const arrowPath = `M0 0 L${arrowBack} ${arrowSide} L${arrowBack} ${-arrowSide} Z`;
 const renderSVGElements = (
   svg: SVGSVGElement,
   roughSVG: RoughSVG,
-  svgNS: string,
-  elementsToExport: readonly NonDeletedExcalidrawElement[],
-  exportArea: { x: number; y: number; width: number; height: number },
-  scale: number,
-): void => {
-  // 调整元素坐标，使其相对于导出区域
-  elementsToExport.forEach((element) => {
-    const adjustedElement = {
-      ...element,
-      x: (element.x - exportArea.x) * scale,
-      y: (element.y - exportArea.y) * scale,
-      width: element.width * scale,
-      height: element.height * scale,
-    };
-
-    // 根据元素类型创建相应的SVG元素
-    switch (element.type) {
-      case 'rectangle': {
-        const options = {
-          stroke: element.strokeColor,
-          fill: element.backgroundColor,
-          fillStyle: element.fillStyle,
-          strokeWidth: element.strokeWidth,
-          roughness: element.roughness,
-        };
-        const rect = roughSVG.rectangle(
-          adjustedElement.x,
-          adjustedElement.y,
-          adjustedElement.width,
-          adjustedElement.height,
-          options,
-        );
-        svg.appendChild(rect);
-        break;
-      }
-      case 'ellipse': {
-        const options = {
-          stroke: element.strokeColor,
-          fill: element.backgroundColor,
-          fillStyle: element.fillStyle,
-          strokeWidth: element.strokeWidth,
-          roughness: element.roughness,
-        };
-        const ellipse = roughSVG.ellipse(
-          adjustedElement.x + adjustedElement.width / 2,
-          adjustedElement.y + adjustedElement.height / 2,
-          adjustedElement.width,
-          adjustedElement.height,
-          options,
-        );
-        svg.appendChild(ellipse);
-        break;
-      }
-      case 'line':
-      case 'arrow': {
-        // 绑定箭头：折线几何（points 相对元素外接盒），逐段导出
-        if (
-          element.type === 'arrow' &&
-          element.points &&
-          element.points.length >= 3
-        ) {
-          renderSVGPolyline(svg, svgNS, element, adjustedElement, scale);
-          break;
-        }
-        const options = {
-          stroke: element.strokeColor,
-          strokeWidth: element.strokeWidth,
-          roughness: element.roughness,
-        };
-        const line = roughSVG.line(
-          adjustedElement.x,
-          adjustedElement.y,
-          adjustedElement.x + adjustedElement.width,
-          adjustedElement.y + adjustedElement.height,
-          options,
-        );
-        svg.appendChild(line);
-
-        // 如果是箭头，添加箭头头部
-        if (element.type === 'arrow') {
-          const arrowSize = 10 * scale;
-          // 计算箭头方向
-          const angle = Math.atan2(
-            adjustedElement.height,
-            adjustedElement.width,
-          );
-
-          // 箭头终点
-          const endX = adjustedElement.x + adjustedElement.width;
-          const endY = adjustedElement.y + adjustedElement.height;
-
-          // 创建箭头路径
-          const arrowPath = document.createElementNS(svgNS, 'path');
-          arrowPath.setAttribute('fill', element.strokeColor);
-          arrowPath.setAttribute(
-            'd',
-            `
-            M ${endX},${endY}
-            L ${endX - arrowSize * Math.cos(angle - Math.PI / 6)},${endY - arrowSize * Math.sin(angle - Math.PI / 6)}
-            L ${endX - arrowSize * Math.cos(angle + Math.PI / 6)},${endY - arrowSize * Math.sin(angle + Math.PI / 6)}
-            Z
-          `,
-          );
-          svg.appendChild(arrowPath);
-        }
-        break;
-      }
-      case 'text': {
-        const textElement = element as ExcalidrawElement & {
-          text?: string;
-          fontSize?: number;
-          fontFamily?: string;
-          textAlign?: CanvasTextAlign;
-        };
-        const text = document.createElementNS(svgNS, 'text');
-        text.setAttribute('x', `${adjustedElement.x}`);
-        text.setAttribute('y', `${adjustedElement.y}`);
-        text.setAttribute(
-          'font-family',
-          textElement.fontFamily || 'sans-serif',
-        );
-        text.setAttribute(
-          'font-size',
-          `${(textElement.fontSize || 20) * scale}px`,
-        );
-        text.setAttribute('fill', element.strokeColor);
-
-        // 处理多行文本
-        const lines = (textElement.text || '双击编辑文本').split('\n');
-        const lineHeight = (textElement.fontSize || 20) * 1.2 * scale;
-
-        lines.forEach((line: string, index: number) => {
-          const tspan = document.createElementNS(svgNS, 'tspan');
-          tspan.setAttribute('x', `${adjustedElement.x}`);
-          tspan.setAttribute('y', `${adjustedElement.y + index * lineHeight}`);
-          tspan.textContent = line;
-          text.appendChild(tspan);
-        });
-
-        svg.appendChild(text);
-        break;
-      }
-      case 'freeDraw': {
-        if (element.points && element.points.length >= 2) {
-          const freeDrawElement = element as ExcalidrawElement & {
-            points: Array<[number, number]>;
-          };
-          const path = document.createElementNS(svgNS, 'path');
-
-          // 构建路径数据
-          let pathData = `M ${(freeDrawElement.x - exportArea.x + freeDrawElement.points[0][0]) * scale} ${(freeDrawElement.y - exportArea.y + freeDrawElement.points[0][1]) * scale}`;
-
-          for (let i = 1; i < freeDrawElement.points.length; i++) {
-            const point = freeDrawElement.points[i];
-            pathData += ` L ${(freeDrawElement.x - exportArea.x + point[0]) * scale} ${(freeDrawElement.y - exportArea.y + point[1]) * scale}`;
-          }
-
-          path.setAttribute('d', pathData);
-          path.setAttribute('stroke', freeDrawElement.strokeColor);
-          path.setAttribute(
-            'stroke-width',
-            `${freeDrawElement.strokeWidth * scale}`,
-          );
-          path.setAttribute('fill', 'none');
-          path.setAttribute('stroke-linecap', 'round');
-          path.setAttribute('stroke-linejoin', 'round');
-
-          svg.appendChild(path);
-        }
-        break;
-      }
-    }
-  });
-};
-
-/**
- * 绑定箭头（A* 路由得到的折线）导出为 SVG 折线 + 终点箭头。
- * points 是相对元素 x/y 的坐标，按导出缩放与平移换算。
- */
-const renderSVGPolyline = (
-  svg: SVGSVGElement,
-  svgNS: string,
-  element: ExcalidrawElement,
-  adjustedElement: { x: number; y: number; width: number; height: number },
+  elements: readonly NonDeletedExcalidrawElement[],
+  exportArea: { x: number; y: number },
   scale: number,
 ) => {
-  const points = (element.points ?? []).map(
-    ([x, y]) =>
-      [adjustedElement.x + x * scale, adjustedElement.y + y * scale] as const,
+  const layer = document.createElementNS(svgNS, 'g');
+  layer.setAttribute(
+    'transform',
+    `scale(${scale}) translate(${-exportArea.x} ${-exportArea.y})`,
   );
-  if (points.length < 2) return;
-  const polyline = document.createElementNS(svgNS, 'polyline');
-  polyline.setAttribute(
-    'points',
-    points.map(([x, y]) => `${x},${y}`).join(' '),
-  );
-  polyline.setAttribute('fill', 'none');
-  polyline.setAttribute('stroke', element.strokeColor);
-  polyline.setAttribute('stroke-width', `${element.strokeWidth * scale}`);
-  polyline.setAttribute('stroke-linejoin', 'round');
-  polyline.setAttribute('stroke-linecap', 'round');
-  svg.appendChild(polyline);
-
-  const end = points[points.length - 1];
-  const prev = points[points.length - 2];
-  const angle = Math.atan2(end[1] - prev[1], end[0] - prev[0]);
-  const arrowSize = 10 * scale;
-  const arrowPath = document.createElementNS(svgNS, 'path');
-  arrowPath.setAttribute('fill', element.strokeColor);
-  arrowPath.setAttribute(
-    'd',
-    `M ${end[0]},${end[1]} L ${end[0] - arrowSize * Math.cos(angle - Math.PI / 6)},${end[1] - arrowSize * Math.sin(angle - Math.PI / 6)} L ${end[0] - arrowSize * Math.cos(angle + Math.PI / 6)},${end[1] - arrowSize * Math.sin(angle + Math.PI / 6)} Z`,
-  );
-  svg.appendChild(arrowPath);
-};
-
-// 导出为 PNG
-export const exportToPNG = async (options: ExportOptions): Promise<void> => {
-  try {
-    const renderResult = prepareRendering({ ...options, format: 'png' });
-    const { canvas, elementsToExport, exportAppState } = renderResult;
-
-    if (!canvas) throw new Error('无法创建画布');
-
-    const renderer = new Renderer(canvas);
-
-    // 渲染到临时画布
-    renderer.render(elementsToExport, exportAppState);
-
-    // 将画布转换为 PNG 并下载
-    const dataURL = canvas.toDataURL('image/png');
-    const filename =
-      options.filename ||
-      `whiteboard-export-${new Date().toISOString().slice(0, 10)}.png`;
-    const link = document.createElement('a');
-    link.href = dataURL;
-    link.download = filename;
-    link.click();
-  } catch (error) {
-    console.error('导出PNG失败:', error);
-  }
-};
-
-// 导出为 SVG
-export const exportToSVG = async (options: ExportOptions): Promise<void> => {
-  try {
-    const renderResult = prepareRendering({ ...options, format: 'svg' });
-    const { svg, svgNS, elementsToExport, exportArea, scale } = renderResult;
-
-    if (!svg || !svgNS) throw new Error('无法创建SVG');
-    // roughjs is loaded on demand (see Renderer.loadRough)
-    const roughSVG = (await loadRough()).svg(svg);
-
-    // 渲染SVG元素
-    renderSVGElements(
-      svg,
-      roughSVG,
-      svgNS,
-      elementsToExport,
-      exportArea,
-      scale,
+  svg.appendChild(layer);
+  let group: SVGGElement;
+  let opacity: string;
+  const append = (node: SVGElement) => {
+    node.setAttribute('opacity', opacity);
+    group.appendChild(node);
+  };
+  const target: PaintTarget = {
+    drawShape(element) {
+      for (const shape of Renderer.createShapes(element))
+        append(roughSVG.draw(shape));
+    },
+    drawPlainPolyline(element) {
+      const path = document.createElementNS(svgNS, 'path');
+      path.setAttribute(
+        'd',
+        `M${Renderer.polylineOf(element)
+          .map((point) => [point.x, point.y].join(' '))
+          .join(' L')}`,
+      );
+      path.setAttribute('fill', 'none');
+      path.setAttribute('stroke', element.strokeColor);
+      path.setAttribute('stroke-width', String(element.strokeWidth));
+      append(path);
+    },
+    renderFreeDrawElement(element) {
+      const path = document.createElementNS(svgNS, 'path');
+      const commands: string[] = [];
+      traceStroke(element.points, {
+        moveTo: (left, top) => commands.push(`M${left} ${top}`),
+        lineTo: (left, top) => commands.push(`L${left} ${top}`),
+        quadraticCurveTo: (controlX, controlY, left, top) =>
+          commands.push(`Q${controlX} ${controlY} ${left} ${top}`),
+      });
+      path.setAttribute('d', commands.join(' '));
+      path.setAttribute('stroke-linecap', 'round');
+      path.setAttribute('stroke-linejoin', 'round');
+      path.setAttribute(
+        'fill',
+        element.backgroundColor && element.backgroundColor !== 'transparent'
+          ? element.backgroundColor
+          : 'none',
+      );
+      path.setAttribute('stroke', element.strokeColor);
+      path.setAttribute('stroke-width', String(element.strokeWidth));
+      append(path);
+    },
+    renderImageElement(element) {
+      if (!element.dataURL) throw new Error('图片缺少数据，无法导出');
+      const image = document.createElementNS(svgNS, 'image');
+      image.setAttribute('href', element.dataURL);
+      image.setAttribute('width', String(element.width));
+      image.setAttribute('height', String(element.height));
+      image.setAttribute('preserveAspectRatio', 'none');
+      append(image);
+    },
+    renderTextElement(element) {
+      const layout = textLayout(element);
+      const text = document.createElementNS(svgNS, 'text');
+      text.setAttribute('font-size', String(layout.size));
+      text.setAttribute('font-family', layout.family);
+      text.setAttribute('fill', element.strokeColor);
+      text.setAttribute('xml:space', 'preserve');
+      text.setAttribute('dominant-baseline', 'text-before-edge');
+      text.setAttribute(
+        'text-anchor',
+        layout.align === 'center'
+          ? 'middle'
+          : layout.align === 'right'
+            ? 'end'
+            : 'start',
+      );
+      layout.lines.forEach((line, index) => {
+        const span = document.createElementNS(svgNS, 'tspan');
+        span.setAttribute('x', String(layout.left));
+        span.setAttribute('y', String(index * layout.lineHeight));
+        span.textContent = line;
+        text.appendChild(span);
+      });
+      append(text);
+    },
+    drawArrowhead(element, head) {
+      const arrow = document.createElementNS(svgNS, 'path');
+      arrow.setAttribute(
+        'transform',
+        `translate(${head.x} ${head.y}) rotate(${(head.angle * 180) / Math.PI})`,
+      );
+      arrow.setAttribute('d', arrowPath);
+      arrow.setAttribute('fill', element.strokeColor);
+      append(arrow);
+    },
+  };
+  for (const element of elements) {
+    group = document.createElementNS(svgNS, 'g');
+    group.setAttribute(
+      'transform',
+      `translate(${element.x} ${element.y}) rotate(${((element.angle || 0) * 180) / Math.PI} ${element.width / 2} ${element.height / 2})`,
     );
-
-    // 将 SVG 转换为字符串并下载
-    const serializer = new XMLSerializer();
-    const svgString = serializer.serializeToString(svg);
-    const svgBlob = new Blob([svgString], { type: 'image/svg+xml' });
-    const svgUrl = URL.createObjectURL(svgBlob);
-
-    const filename =
-      options.filename ||
-      `whiteboard-export-${new Date().toISOString().slice(0, 10)}.svg`;
-    const link = document.createElement('a');
-    link.href = svgUrl;
-    link.download = filename;
-    link.click();
-
-    // 清理
-    URL.revokeObjectURL(svgUrl);
-  } catch (error) {
-    console.error('导出SVG失败:', error);
+    layer.appendChild(group);
+    opacity = String(strokeAlphaForOpacity(element.opacity));
+    paintElement(target, element);
   }
 };
+
+async function renderPNG(options: ExportOptions) {
+  const canvas = await renderSceneCanvas(
+    exportScene(options),
+    options.exportScale ?? 1,
+    options.exportBackground
+      ? options.appState.viewBackgroundColor
+      : 'transparent',
+  );
+  const blob = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve, 'image/png'),
+  );
+  if (!blob) throw new Error('PNG 编码失败');
+  return blob;
+}
+
+async function renderSVG(options: ExportOptions) {
+  const { elements, bounds } = exportScene(options);
+  const scale = options.exportScale ?? 1;
+  const svg = document.createElementNS(svgNS, 'svg');
+  const width = Math.max(1, bounds.width * scale);
+  const height = Math.max(1, bounds.height * scale);
+  svg.setAttribute('width', String(width));
+  svg.setAttribute('height', String(height));
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  if (options.exportBackground) {
+    const background = document.createElementNS(svgNS, 'rect');
+    background.setAttribute('width', '100%');
+    background.setAttribute('height', '100%');
+    background.setAttribute(
+      'fill',
+      resolveCanvasBackground(options.appState.viewBackgroundColor),
+    );
+    svg.appendChild(background);
+  }
+  renderSVGElements(svg, (await loadRough()).svg(svg), elements, bounds, scale);
+  return new XMLSerializer().serializeToString(svg);
+}
+
+function download(blob: Blob, filename?: string, prefix = 'whiteboard-export') {
+  const extension = blob.type === 'image/png' ? 'png' : 'svg';
+  const link = document.createElement('a');
+  link.download =
+    filename ||
+    `${prefix}-${new Date().toISOString().slice(0, 10)}.${extension}`;
+  link.href = URL.createObjectURL(blob);
+  try {
+    link.click();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(link.href), 0);
+  }
+}
+
+function svgBlob(svg: string) {
+  return new Blob([svg], { type: 'image/svg+xml' });
+}
+
+export async function exportToPNG(options: ExportOptions) {
+  download(await renderPNG(options), options.filename);
+}
+
+export async function exportToSVG(options: ExportOptions) {
+  download(svgBlob(await renderSVG(options)), options.filename);
+}
 
 // 导出为.linkt格式（自定义格式）
 export const saveToLinkt = async (options: ExportOptions): Promise<void> => {
@@ -592,140 +430,33 @@ export const importFromLinkt = async (
   });
 };
 
-// 导出选中元素为PNG并复制到剪贴板
-export const copySelectedToPNG = async (
-  options: ExportOptions,
-): Promise<boolean> => {
-  let tempCanvas = null;
+async function copySelection(options: ExportOptions, format: 'png' | 'svg') {
   try {
-    const renderResult = prepareRendering({ ...options, format: 'png' });
-    const { canvas, elementsToExport, exportAppState } = renderResult;
-
-    if (!canvas) throw new Error('无法创建画布');
-    tempCanvas = canvas;
-
-    // 添加到DOM但在屏幕外渲染
-    if (!tempCanvas.parentNode) {
-      document.body.appendChild(tempCanvas);
-    }
-
-    const renderer = new Renderer(canvas);
-
-    // 渲染到临时画布
-    renderer.render(elementsToExport, exportAppState);
-
-    // 将画布内容复制到剪贴板
-    return new Promise((resolve) => {
-      canvas.toBlob(async (blob) => {
-        if (blob) {
-          try {
-            // 主流浏览器支持直接复制图像
-            await navigator.clipboard.write([
-              new ClipboardItem({
-                [blob.type]: blob,
-              }),
-            ]);
-            console.log('图像已复制到剪贴板');
-            resolve(true);
-          } catch (err) {
-            console.error('复制到剪贴板失败:', err);
-
-            // 回退方案：创建一个临时下载链接
-            const dataURL = canvas.toDataURL('image/png');
-            const link = document.createElement('a');
-            link.href = dataURL;
-            link.download = `selection-export-${new Date().toISOString().slice(0, 10)}.png`;
-            link.click();
-            resolve(false);
-          }
-        } else {
-          resolve(false);
-        }
-      }, 'image/png');
-    });
-  } catch (error) {
-    console.error('复制PNG到剪贴板失败:', error);
-    return false;
-  } finally {
-    // 确保临时Canvas被清理
-    if (tempCanvas) {
-      if (tempCanvas.parentNode) {
-        tempCanvas.parentNode.removeChild(tempCanvas);
-      }
-      // 额外尝试关闭上下文和释放资源
-      const ctx = tempCanvas.getContext('2d');
-      if (ctx) {
-        if (typeof ctx.reset === 'function') ctx.reset();
-        else ctx.clearRect(0, 0, tempCanvas.width, tempCanvas.height);
-      }
-    }
-  }
-};
-
-// 导出选中元素为SVG并复制到剪贴板
-export const copySelectedToSVG = async (
-  options: ExportOptions,
-): Promise<boolean> => {
-  let tempSvg = null;
-  try {
-    const renderResult = prepareRendering({ ...options, format: 'svg' });
-    const { svg, svgNS, elementsToExport, exportArea, scale } = renderResult;
-
-    if (!svg || !svgNS) throw new Error('无法创建SVG');
-    // roughjs is loaded on demand (see Renderer.loadRough)
-    const roughSVG = (await loadRough()).svg(svg);
-    tempSvg = svg;
-
-    // 添加到DOM但在屏幕外渲染
-    if (!tempSvg.parentNode) {
-      document.body.appendChild(tempSvg);
-    }
-
-    // 渲染SVG元素
-    renderSVGElements(
-      svg,
-      roughSVG,
-      svgNS,
-      elementsToExport,
-      exportArea,
-      scale,
-    );
-
-    // 转换为字符串
-    const serializer = new XMLSerializer();
-    const svgString = serializer.serializeToString(svg);
-
+    const content =
+      format === 'png' ? await renderPNG(options) : await renderSVG(options);
     try {
-      // 尝试将SVG字符串复制到剪贴板
-      await navigator.clipboard.writeText(svgString);
-      console.log('SVG已复制到剪贴板');
+      if (typeof content === 'string')
+        await navigator.clipboard.writeText(content);
+      else
+        await navigator.clipboard.write([
+          new ClipboardItem({ [content.type]: content }),
+        ]);
       return true;
-    } catch (error) {
-      console.error('复制SVG到剪贴板失败:', error);
-
-      // 回退方案：创建下载链接
-      const svgBlob = new Blob([svgString], { type: 'image/svg+xml' });
-      const svgUrl = URL.createObjectURL(svgBlob);
-      const link = document.createElement('a');
-      link.href = svgUrl;
-      link.download = `selection-export-${new Date().toISOString().slice(0, 10)}.svg`;
-      link.click();
-      URL.revokeObjectURL(svgUrl);
+    } catch {
+      download(
+        typeof content === 'string' ? svgBlob(content) : content,
+        undefined,
+        'selection-export',
+      );
       return false;
     }
   } catch (error) {
-    console.error('复制SVG到剪贴板失败:', error);
+    console.error('复制选区失败:', error);
     return false;
-  } finally {
-    // 确保临时SVG被清理
-    if (tempSvg) {
-      if (tempSvg.parentNode) {
-        tempSvg.parentNode.removeChild(tempSvg);
-      }
-      // 移除所有子元素以释放资源
-      while (tempSvg.firstChild) {
-        tempSvg.removeChild(tempSvg.firstChild);
-      }
-    }
   }
-};
+}
+
+export const copySelectedToPNG = (options: ExportOptions) =>
+  copySelection(options, 'png');
+export const copySelectedToSVG = (options: ExportOptions) =>
+  copySelection(options, 'svg');

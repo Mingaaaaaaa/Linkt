@@ -87,3 +87,36 @@ export const resolveCanvasBackground = (
 };
 
 export const currentCanvasBackground = () => resolveCanvasBackground();
+
+/** 判断十六进制或 rgb 颜色是否偏暗（用于网格线与默认描边色适配） */
+export const isDarkColor = (color: string): boolean => {
+  const trimmed = color.trim().toLowerCase();
+  let r = 255;
+  let g = 255;
+  let b = 255;
+  if (trimmed.startsWith('#')) {
+    const hex = trimmed.slice(1);
+    if (hex.length === 3) {
+      r = Number.parseInt(hex[0] + hex[0], 16);
+      g = Number.parseInt(hex[1] + hex[1], 16);
+      b = Number.parseInt(hex[2] + hex[2], 16);
+    } else if (hex.length >= 6) {
+      r = Number.parseInt(hex.slice(0, 2), 16);
+      g = Number.parseInt(hex.slice(2, 4), 16);
+      b = Number.parseInt(hex.slice(4, 6), 16);
+    }
+  } else {
+    const match = trimmed.match(/rgba?\((\d+)\s*,\s*(\d+)\s*,\s*(\d+)/);
+    if (match) {
+      r = Number(match[1]);
+      g = Number(match[2]);
+      b = Number(match[3]);
+    }
+  }
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance < 0.45;
+};
+
+/** 按当前生效主题给出高对比度默认描边色 */
+export const defaultStrokeColor = (): string =>
+  currentTheme() === 'dark' ? '#e6e6ed' : '#000000';

@@ -1,6 +1,6 @@
 import { currentCanvasBackground } from '../../../../ui/theme';
 import type { NonDeletedExcalidrawElement } from '../../../types';
-import { exportBounds } from '../../../utils/exportUtils';
+import { prepareScene, renderSceneCanvas } from '../../../utils/exportUtils';
 
 /** 自检截图的默认设置 */
 export interface SnapshotOptions {
@@ -30,41 +30,18 @@ export const snapshotCanvas = async (
   elements: readonly NonDeletedExcalidrawElement[],
   options: SnapshotOptions = {},
 ): Promise<SnapshotResult | null> => {
-  const live = elements.filter((el) => !el.isDeleted);
-  if (live.length === 0) return null;
-
-  const padding = options.padding ?? DEFAULT_PADDING;
+  const scene = prepareScene(elements, options.padding ?? DEFAULT_PADDING);
+  if (!scene) return null;
   const maxSize = options.maxSize ?? DEFAULT_MAX_SIZE;
-
-  const bounds = exportBounds(live, padding);
-  if (!bounds || bounds.width <= 0 || bounds.height <= 0) return null;
-
-  // 按最长边等比缩放，保证不会因为图太大而超时
-  const scale = Math.min(1, maxSize / Math.max(bounds.width, bounds.height));
-  const width = Math.max(1, Math.round(bounds.width * scale));
-  const height = Math.max(1, Math.round(bounds.height * scale));
-
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-
-  ctx.fillStyle = currentCanvasBackground();
-  ctx.fillRect(0, 0, width, height);
-
-  // 复用主渲染器：保证截图与用户看到的一致（含 roughjs 手绘风格）
-  const { Renderer, loadRough } = await import('../../../Renderer');
-  await loadRough();
-  const renderer = new Renderer(canvas);
-  renderer.render(live, {
-    viewBackgroundColor: currentCanvasBackground(),
-    zoom: { value: scale },
-    scrollX: -bounds.x * scale,
-    scrollY: -bounds.y * scale,
-    selectedElementIds: {},
-    showGrid: false,
-  });
-
-  return { dataURL: canvas.toDataURL('image/png'), width, height };
+  const canvas = await renderSceneCanvas(
+    scene,
+    1,
+    currentCanvasBackground(),
+    maxSize,
+  );
+  return {
+    dataURL: canvas.toDataURL('image/png'),
+    width: canvas.width,
+    height: canvas.height,
+  };
 };

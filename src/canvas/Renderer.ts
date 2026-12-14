@@ -1,4 +1,4 @@
-import { resolveCanvasBackground } from '../ui/theme';
+import { isDarkColor, resolveCanvasBackground } from '../ui/theme';
 import { isBoundArrow } from './core/arrowRouting';
 import type {
   AppState,
@@ -40,6 +40,20 @@ export const strokeAlphaForOpacity = (opacity: number | undefined): number => {
   return Math.min(1, Math.max(0, pct / 100));
 };
 
+export function filledPolygon(element: NonDeletedExcalidrawElement) {
+  const points = element.points;
+  if (
+    element.type !== 'line' ||
+    !element.backgroundColor ||
+    element.backgroundColor === 'transparent' ||
+    !points ||
+    points.length < 4
+  )
+    return null;
+  const last = points[points.length - 1];
+  return points[0][0] === last[0] && points[0][1] === last[1] ? points : null;
+}
+
 interface ShapeCacheEntry {
   shapes: RoughShape[];
   lastUsed: number;
@@ -53,17 +67,21 @@ const MAX_CACHED_SHAPES = 4000;
  * element must not be drawn, otherwise it pops in fully at the start of the step and the
  * stroke animation is pointless.
  */
-const isAiHidden = (el: NonDeletedExcalidrawElement): boolean =>
-  (el as NonDeletedExcalidrawElement & { __aiHidden?: boolean }).__aiHidden ===
-  true;
+export const isDrawable = (
+  element: NonDeletedExcalidrawElement & { __aiHidden?: boolean },
+): boolean => !element.isDeleted && element.__aiHidden !== true;
 
 /** Everything that can change a rough-generated shape's geometry or appearance. */
 const shapeKey = (el: NonDeletedExcalidrawElement): string => {
   const base =
     `${el.id}\u0000${el.type}\u0000${el.width}\u0000${el.height}\u0000${el.strokeColor}\u0000` +
     `${el.backgroundColor}\u0000${el.fillStyle}\u0000${el.strokeWidth}\u0000${el.roughness}\u0000${el.seed ?? 0}`;
-  // 折线（绑定箭头）的形状由 points 决定；未绑定箭头的 points 为空，key 与原来完全相同
-  if (el.type !== 'arrow' || !el.points || el.points.length < 3) return base;
+  if (
+    (el.type !== 'arrow' && el.type !== 'line') ||
+    !el.points ||
+    el.points.length < 2
+  )
+    return base;
   return `${base}\u0000${el.points.map(([x, y]) => `${x},${y}`).join(';')}`;
 };
 
@@ -108,9 +126,95 @@ export type RenderAppState = Pick<
 > & {
   /** 网格间距，缺省时使用 20 */
   gridSize?: number;
+  /** 箭头拖拽接近可吸附元素时的高亮目标 */
+  bindingHighlightId?: string | null;
 };
 
-export class Renderer {
+export function textLayout(element: ExcalidrawTextElement) {
+  const align = element.textAlign || 'left';
+  const size = element.fontSize || 20;
+  return {
+    align,
+    size,
+    family: element.fontFamily || 'sans-serif',
+    left:
+      align === 'center'
+        ? element.width / 2
+        : align === 'right'
+          ? element.width
+          : 0,
+    lineHeight: size * 1.2,
+    lines: (element.text || '双击编辑文本').split('\n'),
+  };
+}
+
+export interface PaintTarget {
+  drawShape(element: NonDeletedExcalidrawElement): void;
+  drawPlainPolyline(element: NonDeletedExcalidrawElement): void;
+  drawArrowhead(
+    element: NonDeletedExcalidrawElement,
+    head: ArrowPoint & { angle: number },
+  ): void;
+  renderTextElement(element: ExcalidrawTextElement): void;
+  renderFreeDrawElement(element: ExcalidrawFreeDrawElement): void;
+  renderImageElement(element: ExcalidrawImageElement): void;
+}
+
+export function paintElement(
+  target: PaintTarget,
+  element: NonDeletedExcalidrawElement,
+) {
+  switch (element.type) {
+    case 'image':
+      return target.renderImageElement(element as ExcalidrawImageElement);
+    case 'text':
+      return target.renderTextElement(element as ExcalidrawTextElement);
+    case 'freeDraw':
+      if (element.points && element.points.length >= 2)
+        target.renderFreeDrawElement(element as ExcalidrawFreeDrawElement);
+      return;
+    case 'arrow': {
+      if (isBoundArrow(element)) target.drawPlainPolyline(element);
+      else target.drawShape(element);
+      const head = Renderer.arrowheadAt(element);
+      if (head) target.drawArrowhead(element, head);
+      return;
+    }
+    case 'ellipse':
+    case 'rectangle':
+    case 'diamond':
+    case 'line':
+      return target.drawShape(element);
+    default: {
+      const unsupported: never = element.type;
+      return unsupported;
+    }
+  }
+}
+
+export const arrowLength = 10;
+export const arrowHalfAngle = Math.PI / 6;
+
+export function traceStroke(
+  points: Array<[number, number]>,
+  ctx: Pick<CanvasRenderingContext2D, 'moveTo' | 'lineTo' | 'quadraticCurveTo'>,
+) {
+  ctx.moveTo(points[0][0], points[0][1]);
+  const last = points.length - 1;
+  for (let i = 1; i < points.length; i++) {
+    if (last < 2) {
+      ctx.lineTo(points[i][0], points[i][1]);
+    } else if (i < last) {
+      const [cx, cy] = points[i];
+      const [nx, ny] = points[i + 1];
+      ctx.quadraticCurveTo(cx, cy, (cx + nx) / 2, (cy + ny) / 2);
+    } else {
+      ctx.lineTo(points[i][0], points[i][1]);
+    }
+  }
+}
+
+export class Renderer implements PaintTarget {
   private canvas: HTMLCanvasElement;
   private roughCanvas: ReturnType<RoughModule['canvas']> | null = null;
   private onRoughReady: (() => void) | null = null;
@@ -122,6 +226,11 @@ export class Renderer {
    * resizes or changes style (moving/panning/zooming reuse the cached geometry).
    */
   private shapeCache: Map<string, ShapeCacheEntry> = new Map();
+  /** 不可变元素引用快速通道：同一元素对象未变时跳过 shapeKey 字符串拼接 */
+  private shapeByElement = new WeakMap<
+    NonDeletedExcalidrawElement,
+    RoughShape[]
+  >();
   private frame = 0;
   private imageCache: Map<string, HTMLImageElement> = new Map();
   private loadingImages: Set<string> = new Set();
@@ -200,9 +309,48 @@ export class Renderer {
     this.renderBackground(appState);
     if (appState.showGrid === true) this.renderGrid(appState);
 
+    // 视口裁剪：仅渲染与当前可见区域相交的元素（带安全边距，避免旋转/粗线/箭头被切边）
+    const zoomValue = appState.zoom.value;
+    const canCull =
+      this.logicalWidth > 0 &&
+      this.logicalHeight > 0 &&
+      Number.isFinite(zoomValue) &&
+      zoomValue > 0;
+    const viewLeft = canCull ? -appState.scrollX / zoomValue : -Infinity;
+    const viewTop = canCull ? -appState.scrollY / zoomValue : -Infinity;
+    const viewRight = canCull
+      ? (this.logicalWidth - appState.scrollX) / zoomValue
+      : Infinity;
+    const viewBottom = canCull
+      ? (this.logicalHeight - appState.scrollY) / zoomValue
+      : Infinity;
+    const basePad = canCull ? Math.max(24, 24 / zoomValue) : 0;
+
     for (let i = 0; i < elements.length; i++) {
-      if (isAiHidden(elements[i])) continue;
-      this.renderElement(elements[i], appState);
+      const element = elements[i];
+      if (!isDrawable(element)) continue;
+      if (
+        canCull &&
+        !appState.selectedElementIds[element.id] &&
+        !isElementInViewport(
+          element,
+          viewLeft,
+          viewTop,
+          viewRight,
+          viewBottom,
+          basePad,
+        )
+      ) {
+        continue;
+      }
+      this.renderElement(element, appState);
+    }
+
+    if (appState.bindingHighlightId) {
+      const target = elements.find(
+        (el) => el.id === appState.bindingHighlightId && isDrawable(el),
+      );
+      if (target) this.renderBindingHighlight(target, appState);
     }
 
     ctx.restore();
@@ -227,7 +375,10 @@ export class Renderer {
     const actualGridSize = gridSize || 20;
     const z = zoom.value;
 
-    const gridColor = 'rgba(0, 0, 0, 0.1)';
+    const bg = resolveCanvasBackground(appState.viewBackgroundColor);
+    const gridColor = isDarkColor(bg)
+      ? 'rgba(255, 255, 255, 0.08)'
+      : 'rgba(0, 0, 0, 0.1)';
     this.ctx.save();
     this.ctx.strokeStyle = gridColor;
     // 线宽固定为 1 个屏幕像素（1 设备像素），避免缩放后发虚
@@ -256,7 +407,7 @@ export class Renderer {
     this.ctx.restore();
   }
 
-  private roughOptions(el: NonDeletedExcalidrawElement) {
+  private static roughOptions(el: NonDeletedExcalidrawElement) {
     return {
       stroke: el.strokeColor,
       fill: el.backgroundColor,
@@ -275,7 +426,7 @@ export class Renderer {
    * - 未绑定箭头 / 普通线条没有 points，仍然只有起点 (0,0) → 终点 (w,h)，
    *   与原来的绘制方式完全一致。
    */
-  private polylineOf(el: NonDeletedExcalidrawElement): ArrowPoint[] {
+  static polylineOf(el: NonDeletedExcalidrawElement): ArrowPoint[] {
     const points = el.points;
     if (points && points.length >= 2) return points.map(([x, y]) => ({ x, y }));
     return [
@@ -286,14 +437,24 @@ export class Renderer {
 
   /** Returns cached rough shapes for `el`, generating (and caching) them when needed. */
   private shapesFor(el: NonDeletedExcalidrawElement): RoughShape[] {
+    const fastHit = this.shapeByElement.get(el);
+    if (fastHit) return fastHit;
     const key = shapeKey(el);
     const hit = this.shapeCache.get(key);
     if (hit) {
       hit.lastUsed = this.frame;
+      this.shapeByElement.set(el, hit.shapes);
       return hit.shapes;
     }
+    const shapes = Renderer.createShapes(el);
+    this.shapeCache.set(key, { shapes, lastUsed: this.frame });
+    this.shapeByElement.set(el, shapes);
+    return shapes;
+  }
+
+  static createShapes(el: NonDeletedExcalidrawElement) {
     const generator = (roughModule as RoughModule).generator();
-    const options = this.roughOptions(el);
+    const options = Renderer.roughOptions(el);
     let shapes: RoughShape[];
     switch (el.type) {
       case 'rectangle':
@@ -310,28 +471,52 @@ export class Renderer {
           ),
         ];
         break;
-      case 'line':
-      case 'arrow':
-        shapes = this.roughLineShapes(el, options);
+      case 'diamond':
+        shapes = [
+          generator.polygon(
+            [
+              [el.width / 2, 0],
+              [el.width, el.height / 2],
+              [el.width / 2, el.height],
+              [0, el.height / 2],
+            ],
+            options,
+          ),
+        ];
         break;
+      case 'line':
+      case 'arrow': {
+        const polygon = filledPolygon(el);
+        shapes = polygon
+          ? [generator.polygon(polygon.slice(0, -1), options)]
+          : Renderer.roughLineShapes(el, options);
+        break;
+      }
       default:
         shapes = [];
     }
-    this.shapeCache.set(key, { shapes, lastUsed: this.frame });
     return shapes;
   }
 
-  /** 折线 → rough 线段集合（单段时与 generator.line(0,0,w,h) 完全相同） */
-  private roughLineShapes(
+  private static roughLineShapes(
     el: NonDeletedExcalidrawElement,
     options: NonNullable<
       Parameters<ReturnType<RoughModule['generator']>['line']>[4]
     >,
   ): RoughShape[] {
     const generator = (roughModule as RoughModule).generator();
-    const points = this.polylineOf(el);
-    if (points.length === 2)
-      return [generator.line(0, 0, el.width, el.height, options)];
+    const points = Renderer.polylineOf(el);
+    if (points.length === 2) {
+      return [
+        generator.line(
+          points[0].x,
+          points[0].y,
+          points[1].x,
+          points[1].y,
+          options,
+        ),
+      ];
+    }
     const shapes: RoughShape[] = [];
     for (let i = 1; i < points.length; i++)
       shapes.push(
@@ -351,9 +536,9 @@ export class Renderer {
    * 不生成 rough 形状，拖动元素时每帧都没有生成开销。
    * 未绑定箭头仍走原来的 rough 路径（与旧渲染器逐条指令一致）。
    */
-  private drawPlainPolyline(el: NonDeletedExcalidrawElement) {
+  drawPlainPolyline(el: NonDeletedExcalidrawElement) {
     const { ctx } = this;
-    const points = this.polylineOf(el);
+    const points = Renderer.polylineOf(el);
     ctx.beginPath();
     ctx.moveTo(points[0].x, points[0].y);
     for (let i = 1; i < points.length; i++)
@@ -394,63 +579,8 @@ export class Renderer {
     );
     ctx.rotate(element.angle);
     ctx.translate(-element.width / 2, -element.height / 2);
-    ctx.globalAlpha =
-      (element.opacity !== undefined ? element.opacity : 100) / 100;
-
-    switch (element.type) {
-      case 'line':
-      case 'arrow': {
-        if (isBoundArrow(element)) {
-          this.drawPlainPolyline(element);
-          const head = this.arrowheadAt(element);
-          if (head)
-            this.drawArrowhead(head.x, head.y, element.strokeColor, head.angle);
-          break;
-        }
-        if (!this.roughCanvas) {
-          // First paint before roughjs finished loading: draw the plain shape so
-          // the canvas is never blank, then repaint in sketch style on arrival.
-          this.drawPlainShape(element);
-          if (element.type === 'arrow')
-            this.drawArrowhead(
-              element.width,
-              element.height,
-              element.strokeColor,
-            );
-          break;
-        }
-        for (const shape of this.shapesFor(element))
-          this.roughCanvas.draw(shape);
-        if (element.type === 'arrow')
-          this.drawArrowhead(
-            element.width,
-            element.height,
-            element.strokeColor,
-          );
-        break;
-      }
-      case 'rectangle':
-      case 'ellipse':
-      case 'diamond': {
-        // 菱形没有专门的 rough 形状，按外接矩形的手绘矩形绘制（可识别为菱形）
-        if (!this.roughCanvas) {
-          this.drawPlainShape(element);
-          break;
-        }
-        for (const shape of this.shapesFor(element))
-          this.roughCanvas.draw(shape);
-        break;
-      }
-      case 'text':
-        this.renderTextElement(element as ExcalidrawTextElement);
-        break;
-      case 'freeDraw':
-        this.renderFreeDrawElement(element as ExcalidrawFreeDrawElement);
-        break;
-      case 'image':
-        this.renderImageElement(element as ExcalidrawImageElement);
-        break;
-    }
+    ctx.globalAlpha = strokeAlphaForOpacity(element.opacity);
+    paintElement(this, element);
 
     if (appState.selectedElementIds[element.id]) {
       // 重置透明度，确保选择框和控制点不受透明度影响
@@ -486,11 +616,14 @@ export class Renderer {
       ctx.lineTo(0, h / 2);
       ctx.closePath();
     } else {
-      ctx.moveTo(0, 0);
-      ctx.lineTo(element.width, element.height);
+      const points = Renderer.polylineOf(element);
+      ctx.moveTo(points[0].x, points[0].y);
+      for (let i = 1; i < points.length; i++) {
+        ctx.lineTo(points[i].x, points[i].y);
+      }
     }
     if (
-      element.type !== 'line' &&
+      (element.type !== 'line' || filledPolygon(element)) &&
       element.type !== 'arrow' &&
       element.backgroundColor !== 'transparent'
     ) {
@@ -504,60 +637,62 @@ export class Renderer {
     }
   }
 
-  private renderTextElement(element: ExcalidrawTextElement) {
+  drawShape(element: NonDeletedExcalidrawElement) {
+    if (!this.roughCanvas) return this.drawPlainShape(element);
+    for (const shape of this.shapesFor(element)) this.roughCanvas.draw(shape);
+  }
+
+  renderTextElement(element: ExcalidrawTextElement) {
     const { ctx } = this;
-    const fontSize = element.fontSize || 20;
-    ctx.font = `${fontSize}px ${element.fontFamily || 'sans-serif'}`;
+    const layout = textLayout(element);
+    ctx.font = `${layout.size}px ${layout.family}`;
     ctx.fillStyle = element.strokeColor;
-    ctx.textAlign = element.textAlign || 'left';
+    ctx.textAlign = layout.align;
     ctx.textBaseline = 'top';
-    const lines = (element.text || '双击编辑文本').split('\n');
-    const lineHeight = fontSize * 1.2;
-    for (let i = 0; i < lines.length; i++)
-      ctx.fillText(lines[i], 0, i * lineHeight);
+    for (let index = 0; index < layout.lines.length; index++)
+      ctx.fillText(layout.lines[index], layout.left, index * layout.lineHeight);
   }
 
   /**
    * 绑定箭头的箭头头部位置（元素局部坐标）与朝向。
    * 朝向取最后一段的方向，保证折线的终点箭头指向正是入射方向。
    */
-  private arrowheadAt(
+  static arrowheadAt(
     el: NonDeletedExcalidrawElement,
   ): { x: number; y: number; angle: number } | null {
-    const points = this.polylineOf(el);
+    const points = el.points;
+    if (!points || points.length < 2)
+      return {
+        x: el.width,
+        y: el.height,
+        angle: Math.atan2(el.height, el.width),
+      };
     const end = points[points.length - 1];
-    if (points.length === 1) return { x: end.x, y: end.y, angle: 0 };
-    const prev = points[points.length - 2];
+    const previous = points[points.length - 2];
     return {
-      x: end.x,
-      y: end.y,
-      angle: Math.atan2(end.y - prev.y, end.x - prev.x),
+      x: end[0],
+      y: end[1],
+      angle: Math.atan2(end[1] - previous[1], end[0] - previous[0]),
     };
   }
 
-  // 绘制箭头头部
-  private drawArrowhead(
-    x: number,
-    y: number,
-    color: string,
-    angleOverride?: number,
+  drawArrowhead(
+    element: NonDeletedExcalidrawElement,
+    head: ArrowPoint & { angle: number },
   ) {
     const { ctx } = this;
-    const arrowSize = 10;
-    ctx.fillStyle = color;
-    const angle =
-      angleOverride === undefined ? Math.atan2(y, x) : angleOverride;
+    ctx.fillStyle = element.strokeColor;
     ctx.save();
-    ctx.translate(x, y);
+    ctx.translate(head.x, head.y);
     ctx.beginPath();
-    ctx.moveTo(2, 0);
+    ctx.moveTo(0, 0);
     ctx.lineTo(
-      -arrowSize * Math.cos(angle - Math.PI / 6),
-      -arrowSize * Math.sin(angle - Math.PI / 6),
+      -arrowLength * Math.cos(head.angle - arrowHalfAngle),
+      -arrowLength * Math.sin(head.angle - arrowHalfAngle),
     );
     ctx.lineTo(
-      -arrowSize * Math.cos(angle + Math.PI / 6),
-      -arrowSize * Math.sin(angle + Math.PI / 6),
+      -arrowLength * Math.cos(head.angle + arrowHalfAngle),
+      -arrowLength * Math.sin(head.angle + arrowHalfAngle),
     );
     ctx.closePath();
     ctx.fill();
@@ -576,17 +711,47 @@ export class Renderer {
     ctx.strokeRect(-4, -4, element.width + 8, element.height + 8);
   }
 
+  private renderBindingHighlight(
+    element: NonDeletedExcalidrawElement,
+    appState: Pick<AppState, 'zoom'>,
+  ) {
+    const { ctx } = this;
+    const z = appState.zoom.value || 1;
+    ctx.save();
+    ctx.strokeStyle = '#6366f1';
+    ctx.fillStyle = 'rgba(99, 102, 241, 0.08)';
+    ctx.lineWidth = 2 / z;
+    ctx.setLineDash([6 / z, 4 / z]);
+    const pad = 6 / z;
+    ctx.fillRect(
+      element.x - pad,
+      element.y - pad,
+      element.width + pad * 2,
+      element.height + pad * 2,
+    );
+    ctx.strokeRect(
+      element.x - pad,
+      element.y - pad,
+      element.width + pad * 2,
+      element.height + pad * 2,
+    );
+    ctx.restore();
+  }
+
   /** Positions of the resize handles, in element-local coordinates. */
   private handlePositions(
     element: NonDeletedExcalidrawElement,
     handleSize: number,
   ): { x: number; y: number }[] {
     if (element.type === 'line' || element.type === 'arrow') {
+      const points = Renderer.polylineOf(element);
+      const start = points[0];
+      const end = points[points.length - 1];
       return [
-        { x: -handleSize / 2, y: -handleSize / 2 },
+        { x: start.x - handleSize / 2, y: start.y - handleSize / 2 },
         {
-          x: element.width - handleSize / 2,
-          y: element.height - handleSize / 2,
+          x: end.x - handleSize / 2,
+          y: end.y - handleSize / 2,
         },
       ];
     }
@@ -635,15 +800,18 @@ export class Renderer {
     const isLine = element.type === 'line' || element.type === 'arrow';
     let local: { x: number; y: number; handle: ResizeHandle }[];
     if (isLine) {
+      const points = Renderer.polylineOf(element);
+      const start = points[0];
+      const end = points[points.length - 1];
       local = [
         {
-          x: element.x - handleSize / 2,
-          y: element.y - handleSize / 2,
+          x: element.x + start.x - handleSize / 2,
+          y: element.y + start.y - handleSize / 2,
           handle: ResizeHandle.Start,
         },
         {
-          x: element.x + element.width - handleSize / 2,
-          y: element.y + element.height - handleSize / 2,
+          x: element.x + end.x - handleSize / 2,
+          y: element.y + end.y - handleSize / 2,
           handle: ResizeHandle.End,
         },
       ];
@@ -683,10 +851,8 @@ export class Renderer {
     return null;
   }
 
-  private renderFreeDrawElement(element: ExcalidrawFreeDrawElement) {
+  renderFreeDrawElement(element: ExcalidrawFreeDrawElement) {
     const { points, strokeColor, strokeWidth } = element;
-    if (!points || points.length < 2) return;
-
     const { ctx } = this;
     ctx.save();
     ctx.globalAlpha = strokeAlphaForOpacity(element.opacity);
@@ -696,26 +862,41 @@ export class Renderer {
     ctx.lineJoin = 'round';
 
     ctx.beginPath();
-    ctx.moveTo(points[0][0], points[0][1]);
-    const last = points.length - 1;
-    for (let i = 1; i < points.length; i++) {
-      if (last < 2) {
-        ctx.lineTo(points[i][0], points[i][1]);
-      } else if (i < last) {
-        // 使用当前点作为控制点，相邻两点中点为终点，形成平滑曲线
-        const [cx, cy] = points[i];
-        const [nx, ny] = points[i + 1];
-        ctx.quadraticCurveTo(cx, cy, (cx + nx) / 2, (cy + ny) / 2);
-      } else {
-        ctx.lineTo(points[i][0], points[i][1]);
-      }
+    traceStroke(points, ctx);
+    if (element.backgroundColor && element.backgroundColor !== 'transparent') {
+      ctx.fillStyle = element.backgroundColor;
+      ctx.fill();
     }
     ctx.stroke();
     ctx.restore();
     // Selection chrome is drawn by renderElement (the original drew it twice).
   }
 
-  private renderImageElement(element: ExcalidrawImageElement) {
+  static async renderSnapshot(
+    canvas: HTMLCanvasElement,
+    elements: readonly NonDeletedExcalidrawElement[],
+    state: RenderAppState,
+  ) {
+    const sources = new Set<string>();
+    for (const element of elements) {
+      if (element.type !== 'image' || !isDrawable(element)) continue;
+      if (!element.dataURL) throw new Error('图片缺少数据，无法生成快照');
+      sources.add(element.dataURL);
+    }
+    await loadRough();
+    const renderer = new Renderer(canvas);
+    await Promise.all(
+      Array.from(sources, async (source) => {
+        const image = new Image();
+        image.src = source;
+        await image.decode();
+        renderer.imageCache.set(source, image);
+      }),
+    );
+    renderer.render(elements, state);
+  }
+
+  renderImageElement(element: ExcalidrawImageElement) {
     const { dataURL, width, height } = element;
     const cached = this.imageCache.get(dataURL);
     if (cached) {
@@ -738,3 +919,57 @@ export class Renderer {
     img.src = dataURL;
   }
 }
+
+/**
+ * 零分配视口相交判定：覆盖折线/画笔点集、旋转外接余量与粗线/箭头边距，
+ * 保证任何可见元素都不会被误裁，同时跳过完全在视口外的元素。
+ */
+const isElementInViewport = (
+  el: NonDeletedExcalidrawElement,
+  viewLeft: number,
+  viewTop: number,
+  viewRight: number,
+  viewBottom: number,
+  basePad: number,
+): boolean => {
+  let minX: number;
+  let maxX: number;
+  let minY: number;
+  let maxY: number;
+
+  if (el.points && el.points.length > 0) {
+    minX = Infinity;
+    maxX = -Infinity;
+    minY = Infinity;
+    maxY = -Infinity;
+    for (let i = 0; i < el.points.length; i++) {
+      const absX = el.x + el.points[i][0];
+      const absY = el.y + el.points[i][1];
+      if (absX < minX) minX = absX;
+      if (absX > maxX) maxX = absX;
+      if (absY < minY) minY = absY;
+      if (absY > maxY) maxY = absY;
+    }
+  } else {
+    const x2 = el.x + el.width;
+    const y2 = el.y + el.height;
+    minX = Math.min(el.x, x2);
+    maxX = Math.max(el.x, x2);
+    minY = Math.min(el.y, y2);
+    maxY = Math.max(el.y, y2);
+  }
+
+  let pad = basePad + (el.strokeWidth || 2) * 3;
+  if (el.angle && el.angle !== 0) {
+    const width = maxX - minX;
+    const height = maxY - minY;
+    pad += (Math.hypot(width, height) - Math.min(width, height)) * 0.5;
+  }
+
+  return (
+    maxX + pad >= viewLeft &&
+    minX - pad <= viewRight &&
+    maxY + pad >= viewTop &&
+    minY - pad <= viewBottom
+  );
+};
