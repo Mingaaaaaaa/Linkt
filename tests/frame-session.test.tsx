@@ -6,6 +6,8 @@ import { normalizePlan } from '../src/canvas/components/ai/frame/normalize';
 import { snapshotCanvas } from '../src/canvas/components/ai/frame/snapshot';
 import { useFramePlayback } from '../src/canvas/components/ai/frame/useFramePlayback';
 import { useCanvasStore } from '../src/store';
+import { requestTurn } from '../src/canvas/components/ai/chat/request';
+import { newThread } from '../src/canvas/components/ai/chat/thread';
 
 const stream = vi.hoisted(() => vi.fn());
 vi.mock('../src/canvas/components/ai/generate', () => ({
@@ -213,6 +215,28 @@ it('微调只读写本次作品，下一轮看到新坐标，越界动作不进�
       .getNonDeletedElements()
       .map((el) => el.id),
   ).toEqual(['old', 'peer']);
+});
+
+it('续画只新增时微调看得见上轮参照物，但不能改它', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  store().replaceAllElements([old, { ...old, id: 'unrelated' }]);
+  root = createRoot(document.createElement('div'));
+  await act(async () => root.render(createElement(Harness)));
+  stream.mockReturnValueOnce(reply(draw)).mockReturnValueOnce(
+    reply({ steps: [{ action: 'move', target: old.id, dx: 20 }] }),
+  );
+  const result = await requestTurn(newThread('board'), '在矩形右边画圆', [old], new AbortController().signal, vi.fn());
+  expect(result.ids).toEqual([]);
+  await act(async () => controller.playTurn(result.plan, result.ids, result.session));
+  await act(async () => vi.advanceTimersByTimeAsync(2500));
+  await act(async () => vi.advanceTimersByTimeAsync(5000));
+  expect(snapshotCanvas).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(snapshotCanvas).mock.calls[1][0].map(element => element.id)).toEqual([
+    old.id, controller.player.getArtwork()[0].id,
+  ]);
+  expect(store().scene.getElementById(old.id)?.x).toBe(100);
+  expect(controller.state.total).toBe(1);
 });
 
 it('微调请求期间手动编辑，旧建议不能覆盖新位置', async () => {
