@@ -99,6 +99,106 @@ afterEach(async () => {
 const rect = () => useCanvasStore.getState().elements.find((e) => e.type === 'rectangle')!;
 
 describe('Canvas pointer interactions', () => {
+describe('画板工具', () => {
+  const key = (value: string) => act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true }));
+  });
+
+  it('菱形支持反向拖拽，默认透明', async () => {
+    await pickTool('菱形');
+    await mouse('mousedown', 600, 500);
+    await mouse('mousemove', 400, 350);
+    await mouse('mouseup', 400, 350);
+    expect(useCanvasStore.getState().elements.at(-1)).toMatchObject({
+      type: 'diamond', x: 400, y: 350, width: 200, height: 150, backgroundColor: 'transparent',
+    });
+  });
+
+  it('折线单次入栈，Enter 结束，点首点闭合，Esc 取消', async () => {
+    await pickTool('折线');
+    const vertices = async () => {
+      await mouse('mousedown', 500, 400);
+      await mouse('mousedown', 400, 300);
+      await mouse('mousedown', 600, 300);
+    };
+    await vertices();
+    expect(useCanvasStore.getState().elements).toHaveLength(1);
+    await key('Enter');
+    const points = [[100, 100], [0, 0], [200, 0]];
+    expect(useCanvasStore.getState().elements.at(-1)).toMatchObject({ type: 'line', points });
+    await act(async () => { useCanvasStore.getState().undo(); });
+    expect(useCanvasStore.getState().elements).toHaveLength(1);
+    await vertices();
+    await mouse('mousedown', 501, 400);
+    expect(useCanvasStore.getState().elements.at(-1)?.points).toEqual([...points, points[0]]);
+    await vertices();
+    await key('Escape');
+    expect(useCanvasStore.getState().elements).toHaveLength(2);
+  });
+
+  it('拖动闭合折线起点不丢中间点，首尾仍重合', async () => {
+    await pickTool('折线');
+    for (const [left, top] of [[500, 400], [400, 300], [600, 300], [500, 400]]) {
+      await mouse('mousedown', left, top);
+      await mouse('mouseup', left, top);
+    }
+    await pickTool('选择');
+    await mouse('mousedown', 500, 400);
+    await mouse('mousemove', 510, 420);
+    await mouse('mouseup', 510, 420);
+    expect(useCanvasStore.getState().elements.at(-1)?.points).toEqual([[110,120],[0,0],[200,0],[110,120]]);
+  });
+
+  it('旋转后缩放固定对角', async () => {
+    await mouse('mousedown', 200, 150);
+    await mouse('mouseup', 200, 150);
+    await pickTool('顺时针旋转');
+    await mouse('mousedown', 146, 254);
+    await mouse('mousemove', 126, 294);
+    await mouse('mouseup', 126, 294);
+    expect(rect()).toMatchObject({x:70, y:110, width:240, height:120});
+  });
+
+  it('旋转后可点中突出部分，撤销恢复', async () => {
+    await mouse('mousedown', 200, 150);
+    await mouse('mouseup', 200, 150);
+    await pickTool('顺时针旋转');
+    expect(rect().angle).toBeCloseTo(Math.PI / 2);
+    await mouse('mousedown', 500, 500);
+    await mouse('mouseup', 500, 500);
+    await mouse('mousedown', 200, 75);
+    await mouse('mouseup', 200, 75);
+    expect(useCanvasStore.getState().selectedElementIds[rect().id]).toBe(true);
+    await act(async () => { useCanvasStore.getState().undo(); });
+    expect(rect().angle).toBe(0);
+  });
+
+  it('锁定防拖动、删除、擦除和 AI 编辑，解锁后可操作', async () => {
+    const { resolveScope } = await import('../src/canvas/components/ai/chat/scope');
+    await mouse('mousedown', 200, 150);
+    await mouse('mouseup', 200, 150);
+    await pickTool('锁定');
+    expect(rect().locked).toBe(true);
+    const state = useCanvasStore.getState();
+    expect(() => resolveScope('board', state.getNonDeletedElements(), [], state)).toThrow();
+    await mouse('mousedown', 200, 150);
+    await mouse('mousemove', 300, 250);
+    await mouse('mouseup', 300, 250);
+    await key('Delete');
+    await pickTool('橡皮擦');
+    await mouse('mousedown', 200, 150);
+    await mouse('mouseup', 200, 150);
+    expect(useCanvasStore.getState().getNonDeletedElements()[0]).toMatchObject({x:100, y:100, locked:true});
+    await pickTool('选择');
+    await mouse('mousedown', 200, 150);
+    await mouse('mouseup', 200, 150);
+    await pickTool('解锁');
+    expect(rect().locked).toBe(false);
+    await key('Delete');
+    expect(useCanvasStore.getState().getNonDeletedElements()).toHaveLength(0);
+  });
+});
+
   it('右键菜单使用统一的整行按钮和独立的快捷键列', async () => {
     await mouse('contextmenu', 200, 150, { button: 2 });
     const menu = container.querySelector('.context-menu');
