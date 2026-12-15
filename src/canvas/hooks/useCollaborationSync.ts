@@ -13,14 +13,8 @@ interface UseCollaborationSyncOptions {
   onCollaborationSessionChange: (
     session: CollaborationSession | null | undefined,
   ) => void;
-  setZoom: (zoom: number) => void;
-  setScrollPosition: (scrollX: number, scrollY: number) => void;
   forceRender: () => void;
   getElements: () => readonly ExcalidrawElement[];
-  zoom: { value: number };
-  scrollX: number;
-  scrollY: number;
-  viewBackgroundColor: string;
   handleAddElementWithCollaboration: (
     element: ExcalidrawElement,
     source?: 'local' | 'remote',
@@ -48,14 +42,8 @@ export const useCollaborationSync = (options: UseCollaborationSyncOptions) => {
   const {
     collaborationSession,
     onCollaborationSessionChange,
-    setZoom,
-    setScrollPosition,
     forceRender,
     getElements,
-    zoom,
-    scrollX,
-    scrollY,
-    viewBackgroundColor,
     handleAddElementWithCollaboration,
     handleUpdateElementWithCollaboration,
     handleDeleteElementWithCollaboration,
@@ -175,7 +163,7 @@ export const useCollaborationSync = (options: UseCollaborationSyncOptions) => {
       // 更新处理时间戳
       lastProcessedOperations.add.set(operationKey, currentTimestamp);
 
-      // 使用标记为远程来源的方法应用添加
+      if (useCanvasStore.getState().scene.getElementById(data.element.id)) return;
       handleAddElementWithCollaboration(data.element, UPDATE_SOURCE.REMOTE);
 
       requestAnimationFrame(forceRender);
@@ -220,39 +208,38 @@ export const useCollaborationSync = (options: UseCollaborationSyncOptions) => {
     // 场景同步事件处理
     const handleSceneSync = (data: {
       elements: ExcalidrawElement[];
-      appState: {
-        zoom?: { value: number };
-        scrollX?: number;
-        scrollY?: number;
-        viewBackgroundColor?: string;
-      };
+      roomId?: string;
       userId: string;
     }) => {
-      // 忽略自己发出的同步
-      if (collaborationSession && data.userId === collaborationSession.userId) {
-        return;
-      }
+      const session = collaborationService.getSession();
+      if (!session?.isConnected || data.userId === session.userId ||
+        (data.roomId && data.roomId !== session.roomId) || !data.elements?.length) return;
 
-      // 替换所有元素
-      const store = useCanvasStore.getState();
-      if (store.replaceAllElements) {
-        store.replaceAllElements(data.elements);
-      }
-
-      // 更新应用状态（如果需要）
-      if (data.appState) {
-        if (data.appState.zoom) {
-          setZoom(data.appState.zoom.value);
+      const { scene } = useCanvasStore.getState();
+      const merged = new Map(scene.getElements().map(element => [element.id, element]));
+      let changed = false;
+      for (const incoming of data.elements) {
+        const current = merged.get(incoming.id);
+        if (current?.isDeleted || incoming.isDeleted) continue;
+        if (current) {
+          const versionDelta = (incoming.version ?? 1) - (current.version ?? 1);
+          if (versionDelta < 0 || (versionDelta === 0 &&
+            (incoming.lastModified ?? 0) <= (current.lastModified ?? 0))) continue;
         }
-        if (
-          data.appState.scrollX !== undefined &&
-          data.appState.scrollY !== undefined
-        ) {
-          setScrollPosition(data.appState.scrollX, data.appState.scrollY);
-        }
+        merged.set(incoming.id, incoming);
+        changed = true;
       }
-
+      if (!changed) return;
+      scene.replaceAllElements([...merged.values()], { keepDeleted: true });
+      useCanvasStore.setState({ elements: [...scene.getElements()] });
       requestAnimationFrame(forceRender);
+    };
+
+    const shareWithNewMember = (user: CollaborationUser) => {
+      const session = collaborationService.getSession();
+      if (!session?.isConnected || session.userId === user.id) return;
+      const elements = useCanvasStore.getState().getNonDeletedElements();
+      if (elements.length) collaborationService.syncScene([...elements], {});
     };
 
     // 用户加入事件处理
@@ -343,6 +330,7 @@ export const useCollaborationSync = (options: UseCollaborationSyncOptions) => {
     );
     collaborationService.on(CollaborationEvent.ADD_ELEMENT, handleElementAdd);
     collaborationService.on(CollaborationEvent.SYNC_SCENE, handleSceneSync);
+    collaborationService.on(CollaborationEvent.USER_JOINED, shareWithNewMember);
     collaborationService.on(CollaborationEvent.USER_JOIN, handleUserJoin);
     collaborationService.on(CollaborationEvent.USER_LEAVE, handleUserLeave);
     collaborationService.on(
@@ -369,6 +357,7 @@ export const useCollaborationSync = (options: UseCollaborationSyncOptions) => {
         handleElementAdd,
       );
       collaborationService.off(CollaborationEvent.SYNC_SCENE, handleSceneSync);
+      collaborationService.off(CollaborationEvent.USER_JOINED, shareWithNewMember);
       collaborationService.off(CollaborationEvent.USER_JOIN, handleUserJoin);
       collaborationService.off(CollaborationEvent.USER_LEAVE, handleUserLeave);
       collaborationService.off(
@@ -382,8 +371,6 @@ export const useCollaborationSync = (options: UseCollaborationSyncOptions) => {
     };
   }, [
     collaborationSession,
-    setZoom,
-    setScrollPosition,
     forceRender,
     onCollaborationSessionChange, // 本地不存在此元素，直接应用远程更新
     handleUpdateElementWithCollaboration, // 使用标记为远程来源的方法应用删除
@@ -430,14 +417,8 @@ export const useCollaborationSync = (options: UseCollaborationSyncOptions) => {
       if (collaborationSession?.isConnected) {
         // 只有当有其他用户在房间时才进行同步
         if (collaborationSession.connectedUsers.length > 1) {
-          const elements = [...getElements()];
-          const appState = {
-            zoom: zoom,
-            scrollX: scrollX,
-            scrollY: scrollY,
-            viewBackgroundColor: viewBackgroundColor,
-          };
-          collaborationService.syncScene(elements, appState);
+          const elements = getElements().filter(element => !element.isDeleted);
+          if (elements.length) collaborationService.syncScene(elements, {});
         }
       }
     }, syncInterval);
@@ -445,12 +426,5 @@ export const useCollaborationSync = (options: UseCollaborationSyncOptions) => {
     return () => {
       clearInterval(periodicSync);
     };
-  }, [
-    collaborationSession,
-    getElements,
-    zoom,
-    scrollX,
-    scrollY,
-    viewBackgroundColor,
-  ]);
+  }, [collaborationSession, getElements]);
 };

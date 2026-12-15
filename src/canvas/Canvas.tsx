@@ -692,14 +692,8 @@ export const Canvas: React.FC<CanvasProps> = ({
   useCollaborationSync({
     collaborationSession,
     onCollaborationSessionChange,
-    setZoom,
-    setScrollPosition,
     forceRender,
     getElements,
-    zoom,
-    scrollX,
-    scrollY,
-    viewBackgroundColor,
     handleAddElementWithCollaboration,
     handleUpdateElementWithCollaboration,
     handleDeleteElementWithCollaboration,
@@ -795,15 +789,8 @@ export const Canvas: React.FC<CanvasProps> = ({
     onCollaborationSessionChange(session);
     setShowCollaborationDialog(false);
 
-    // 加入房间后立即同步当前场景
-    const elements = [...getElements()];
-    const appState = {
-      zoom: zoom,
-      scrollX: scrollX,
-      scrollY: scrollY,
-      viewBackgroundColor: viewBackgroundColor,
-    };
-    collaborationService.syncScene(elements, appState);
+    const elements = getNonDeletedElements();
+    if (elements.length) collaborationService.syncScene([...elements], {});
   };
 
   const handleLeaveRoom = () => {
