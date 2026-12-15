@@ -7,6 +7,8 @@ import {
   ARROW_CLEARANCE,
   computeArrowRoute,
   initialBoundArrowGeometry,
+  isBindable,
+  portSides,
   isBoundArrow,
   rerouteBoundArrow,
   type RoutePoint,
@@ -224,6 +226,35 @@ describe('四边选择', () => {
       expect(onEdge(points[0], circle)).toBe(true);
       expect(onEdge(points[points.length - 1], target)).toBe(true);
     }
+  });
+});
+
+describe('连接点与可见轮廓一致', () => {
+  it.each(portSides.flatMap(from => portSides.map(to => [from, to] as const)))('%s → %s 不穿过连接的图形', (from, to) => {
+    const start = el('start',400,300,200,160);
+    const end = el('end',850,300,200,160);
+    const route = computeArrowRoute({element:start},{element:end},{
+      fixedStart:{side:from,focus:0}, fixedEnd:{side:to,focus:0},
+    });
+    expect(route).not.toBeNull();
+    const points = route!.points;
+    expect(points[0]).toEqual(route!.start.point);
+    expect(points.at(-1)).toEqual(route!.end.point);
+    expect(isOrthogonal(points)).toBe(true);
+    for (const shape of [start,end]) {
+      for (let index = 1; index < points.length; index++) {
+        expect(segmentHitsRect(points[index - 1], points[index], {...shape, x:shape.x+1, y:shape.y+1, width:198, height:158})).toBe(false);
+      }
+    }
+  });
+  it.each(['rectangle','diamond','ellipse','text','image'] as const)('%s 旋转后落点仍在轮廓上', type => {
+    const shape = {...el('shape',0,0,200,100,type),angle:Math.PI / 2};
+    const route = computeArrowRoute({element:shape},{element:el('target',400,0,100,100)});
+    expect(route?.start.point[0]).toBeCloseTo(150);
+    expect(route?.start.point[1]).toBeCloseTo(50);
+  });
+  it.each(['line','freeDraw','arrow'] as const)('%s 的空白外框不抢占连接',type => {
+    expect(isBindable(el('stroke',0,0,200,100,type))).toBe(false);
   });
 });
 

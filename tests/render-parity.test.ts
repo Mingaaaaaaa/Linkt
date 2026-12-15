@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { snapshotCanvas } from '../src/canvas/components/ai/frame/snapshot';
+import { type PaintTarget, paintElement } from '../src/canvas/Renderer';
 import type { NonDeletedExcalidrawElement } from '../src/canvas/types';
 import {
   copySelectedToSVG,
@@ -62,6 +63,47 @@ async function svgOf(...elements: NonDeletedExcalidrawElement[]) {
   expect(svg.documentElement.getAttribute('style')).toBeNull();
   return svg;
 }
+
+it.each(['rectangle', 'diamond', 'ellipse'] as const)(
+  '%s 节点先画形状再居中绘制多行文字',
+  async (type) => {
+    const node = {
+      ...sample,
+      type,
+      width: 220,
+      height: 132,
+      fontSize: 19,
+      text: '退款审核\n是否通过？',
+    };
+    const calls: string[] = [];
+    paintElement(
+      {
+        drawShape: () => calls.push('shape'),
+        renderTextElement: () => calls.push('label'),
+      } as unknown as PaintTarget,
+      node,
+    );
+    expect(calls).toEqual(['shape', 'label']);
+    const svg = await svgOf(node);
+    const spans = [...svg.querySelectorAll('text[text-anchor="middle"] tspan')];
+    expect(spans.map((span) => span.textContent)).toEqual([
+      '退款审核',
+      '是否通过？',
+    ]);
+    expect(spans[0].getAttribute('x')).toBe('110');
+    expect(Number(spans[0].getAttribute('y'))).toBeCloseTo(43.2);
+    expect(Number(spans[1].getAttribute('y'))).toBeCloseTo(66);
+  },
+);
+
+it('无标签的节点和路径不生成占位文字', async () => {
+  const svg = await svgOf(
+    sample,
+    { ...sample, type: 'ellipse', text: ' ' },
+    { ...sample, type: 'line', text: '额外标注' },
+  );
+  expect(svg.querySelector('text')).toBeNull();
+});
 
 it('未落笔的元素不出现在 SVG 中，也不撑大画面', async () => {
   const hidden = { ...sample, id: 'future', x: 2000, __aiHidden: true };
@@ -136,6 +178,22 @@ it('SVG 包含菱形、图片、旋转与透明度', async () => {
   expect(svg.querySelector('image')?.getAttribute('href')).toBe(dataURL);
   expect(svg.querySelector('[transform*="rotate(90"]')).not.toBeNull();
   expect(svg.querySelector('[opacity="0.6"]')).not.toBeNull();
+});
+
+it('闭合三角形经过所有顶点，不把底边平滑成水滴', async () => {
+  const svg = await svgOf({
+    ...sample,
+    type: 'freeDraw',
+    points: [
+      [70, 0],
+      [140, 160],
+      [0, 160],
+      [70, 0],
+    ],
+  });
+  expect(svg.querySelector('path')?.getAttribute('d')).toBe(
+    'M70 0 L140 160 L0 160 L70 0',
+  );
 });
 
 it('SVG 保留开放折线两段、画笔曲线和多行居中文字', async () => {

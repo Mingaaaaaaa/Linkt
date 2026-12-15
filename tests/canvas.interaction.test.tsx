@@ -10,6 +10,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
  */
 
 beforeAll(() => {
+  Element.prototype.scrollIntoView = () => undefined;
   // jsdom has no 2D canvas: give it a no-op context so the Renderer can run.
   const ctx = new Proxy(
     {},
@@ -98,7 +99,6 @@ afterEach(async () => {
 
 const rect = () => useCanvasStore.getState().elements.find((e) => e.type === 'rectangle')!;
 
-describe('Canvas pointer interactions', () => {
 describe('画板工具', () => {
   const key = (value: string) => act(async () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true }));
@@ -112,6 +112,36 @@ describe('画板工具', () => {
     expect(useCanvasStore.getState().elements.at(-1)).toMatchObject({
       type: 'diamond', x: 400, y: 350, width: 200, height: 150, backgroundColor: 'transparent',
     });
+  });
+
+  it('右键结束折线，不添加光标点；没有草稿时仍打开菜单', async () => {
+    await pickTool('折线');
+    await mouse('mousedown', 500, 300);
+    await mouse('mousedown', 600, 400);
+    await mouse('contextmenu', 800, 600, { button: 2 });
+    expect(useCanvasStore.getState().elements.at(-1)?.points).toEqual([[0,0],[100,100]]);
+    expect(document.body.textContent).not.toContain('复制为 PNG');
+    await mouse('contextmenu', 800, 600, { button: 2 });
+    expect(document.body.textContent).toContain('复制为 PNG');
+  });
+
+  it('折线可点击撤点、完成、闭合和取消', async () => {
+    await pickTool('折线');
+    const addPoints = async () => {
+      await mouse('mousedown', 400, 300);
+      await mouse('mousedown', 500, 400);
+      await mouse('mousedown', 600, 300);
+    };
+    await addPoints();
+    await pickTool('撤回上一个点');
+    await pickTool('完成折线');
+    expect(useCanvasStore.getState().elements.at(-1)?.points).toHaveLength(2);
+    await addPoints();
+    await pickTool('闭合折线');
+    expect(useCanvasStore.getState().elements.at(-1)?.points).toHaveLength(4);
+    await addPoints();
+    await pickTool('取消折线');
+    expect(useCanvasStore.getState().elements).toHaveLength(3);
   });
 
   it('折线单次入栈，Enter 结束，点首点闭合，Esc 取消', async () => {
@@ -198,6 +228,114 @@ describe('画板工具', () => {
     expect(useCanvasStore.getState().getNonDeletedElements()).toHaveLength(0);
   });
 });
+
+describe('Canvas pointer interactions', () => {
+  it('新画板不继承旧画板的选区和撤销记录', async () => {
+    await act(async () => {
+      const store = useCanvasStore.getState();
+      store.setSelectedElementIds({ [rect().id]: true });
+      store.pushHistorySnapshot(store.elements);
+    });
+    await act(async () => container.querySelector<HTMLButtonElement>('.lk-board-trigger')?.click());
+    await act(async () => container.querySelector<HTMLButtonElement>('.lk-board-new')?.click());
+    expect(useCanvasStore.getState().elements).toHaveLength(0);
+    expect.soft(useCanvasStore.getState().selectedElementIds).toEqual({});
+    await act(async () => { useCanvasStore.getState().undo(); });
+    expect(useCanvasStore.getState().elements).toHaveLength(0);
+  });
+
+  it('从菱形顶点到椭圆顶点：不吸空白角，移动后不跳边', async () => {
+    const store = useCanvasStore.getState();
+    await act(async () => {
+      store.addElement({...rect(), id:'rhombus',type:'diamond',x:400,y:300,height:160});
+      store.addElement({...rect(), id:'oval',type:'ellipse',x:800,y:300,height:160});
+    });
+    await pickTool('箭头');
+    for (const left of [401,801]) {
+      await mouse('mousemove',left,301);
+      expect.soft(container.textContent).not.toContain('可连接');
+    }
+    await mouse('mousedown',500,300);
+    await mouse('mousemove',900,300);
+    await mouse('mouseup',900,300);
+    const arrow = () => useCanvasStore.getState().elements.at(-1)!;
+    expect(arrow()).toMatchObject({startBinding:{side:'top'},endBinding:{side:'top'}});
+    expect(arrow().y).toBeLessThan(300);
+    await act(async () => {store.updateElement('oval',{x:850});});
+    const moved = arrow();
+    expect(moved.x + moved.points!.at(-1)![0]).toBe(950);
+    expect(moved.y + moved.points!.at(-1)![1]).toBe(300);
+  });
+
+  it('箭头从候选点到双端预览，松手显示真实绑定', async () => {
+    const { createRectangle } = await import('../src/canvas/ElementUtils');
+    await act(async () => { useCanvasStore.getState().addElement(createRectangle(500, 100, 200, 100)); });
+    await pickTool('箭头');
+    await mouse('mousemove', 300, 150);
+    expect(container.textContent).toContain('可连接');
+    await mouse('mousedown', 300, 150);
+    await mouse('mousemove', 280, 150);
+    expect(container.textContent).not.toContain('松开绑定');
+    await mouse('mousemove', 500, 150);
+    expect(container.textContent).toContain('松开绑定');
+    await mouse('mouseup', 500, 150);
+    expect(container.textContent).toContain('已绑定');
+    expect(useCanvasStore.getState().elements.at(-1)?.startBinding?.elementId).toBe(rect().id);
+  });
+
+  it('箭头靠近目标时高亮，松手后清除', async () => {
+    const { Renderer } = await import('../src/canvas/Renderer');
+    const render = vi.spyOn(Renderer.prototype, 'render');
+    await pickTool('箭头');
+    await mouse('mousedown', 500, 150);
+    await mouse('mousemove', 302, 150);
+    expect(render.mock.lastCall?.[1].bindingHighlightId).toBe(rect().id);
+    await mouse('mouseup', 302, 150);
+    expect(render.mock.lastCall?.[1].bindingHighlightId).toBeNull();
+    expect(container.textContent).toContain('未绑定');
+  });
+
+  it('系统主题切换时重绘默认底色', async () => {
+    const { initTheme } = await import('../src/ui/theme');
+    const { Renderer } = await import('../src/canvas/Renderer');
+    const media = new EventTarget();
+    const query = Object.assign(media, { matches: false });
+    const match = vi.spyOn(window, 'matchMedia').mockReturnValue(query as MediaQueryList);
+    const cleanup = initTheme();
+    try {
+      const render = vi.spyOn(Renderer.prototype, 'render');
+      await act(async () => {
+        query.matches = true;
+        media.dispatchEvent(new Event('change'));
+      });
+      expect(document.documentElement.dataset.theme).toBe('dark');
+      expect(render).toHaveBeenCalled();
+    } finally {
+      cleanup?.();
+      match.mockRestore();
+      delete document.documentElement.dataset.theme;
+    }
+  });
+
+  it('按下比例尺选项时保留主菜单，点击后切换单位', async () => {
+    await pickTool('主菜单');
+    const scale = Array.from(document.querySelectorAll('button')).find(
+      button => button.textContent?.includes('比例尺'),
+    );
+    await act(async () => scale?.click());
+    if (!useCanvasStore.getState().showRulers) await pickTool('显示比例尺');
+    await pickTool('比例尺单位');
+    const option = Array.from(document.querySelectorAll<HTMLElement>('[role="option"]')).find(
+      item => item.textContent?.includes('厘米'),
+    );
+    expect(option).toBeDefined();
+    await act(async () => {
+      option?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    });
+    expect(option?.isConnected).toBe(true);
+    await act(async () => option?.click());
+    expect(useCanvasStore.getState().rulerUnit).toBe('cm');
+  });
 
   it('右键菜单使用统一的整行按钮和独立的快捷键列', async () => {
     await mouse('contextmenu', 200, 150, { button: 2 });
