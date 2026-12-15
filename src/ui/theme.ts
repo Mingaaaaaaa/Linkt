@@ -5,34 +5,40 @@ export type ThemeMode = 'light' | 'dark' | 'system';
 
 interface ThemeStore {
   mode: ThemeMode;
+  resolved: 'light' | 'dark';
   setMode: (mode: ThemeMode) => void;
 }
 
 const prefersDark = () =>
   typeof window !== 'undefined' &&
-  window.matchMedia('(prefers-color-scheme: dark)').matches;
+  window.matchMedia?.('(prefers-color-scheme: dark)').matches;
 
 /** 计算出实际生效的主题并写入 <html data-theme> */
 const applyTheme = (mode: ThemeMode) => {
-  if (typeof document === 'undefined') return;
-  const resolved =
-    mode === 'system' ? (prefersDark() ? 'dark' : 'light') : mode;
-  document.documentElement.dataset.theme = resolved;
+  const resolved = resolvedTheme(mode);
+  if (typeof document !== 'undefined')
+    document.documentElement.dataset.theme = resolved;
+  return resolved;
 };
+
+export const resolvedTheme = (mode: ThemeMode): 'light' | 'dark' =>
+  mode === 'system' ? (prefersDark() ? 'dark' : 'light') : mode;
 
 export const useThemeStore = create<ThemeStore>()(
   persist(
     (set) => ({
       mode: 'system',
-      setMode: (mode) => {
-        applyTheme(mode);
-        set({ mode });
-      },
+      resolved: resolvedTheme('system'),
+      setMode: (mode) => set({ mode, resolved: applyTheme(mode) }),
     }),
     {
       name: 'linkt-theme',
-      onRehydrateStorage: () => (state) => {
-        applyTheme(state?.mode ?? 'system');
+      partialize: ({ mode }) => ({ mode }),
+      merge: (stored, current) => {
+        const mode =
+          (stored as Pick<ThemeStore, 'mode'> | undefined)?.mode ??
+          current.mode;
+        return { ...current, mode, resolved: applyTheme(mode) };
       },
     },
   ),
@@ -45,14 +51,12 @@ export const initTheme = () => {
   if (typeof window === 'undefined' || !window.matchMedia) return;
   const mql = window.matchMedia('(prefers-color-scheme: dark)');
   const onChange = () => {
-    if (useThemeStore.getState().mode === 'system') applyTheme('system');
+    const theme = useThemeStore.getState();
+    if (theme.mode === 'system') theme.setMode('system');
   };
   mql.addEventListener('change', onChange);
   return () => mql.removeEventListener('change', onChange);
 };
-
-export const resolvedTheme = (mode: ThemeMode): 'light' | 'dark' =>
-  mode === 'system' ? (prefersDark() ? 'dark' : 'light') : mode;
 
 /** 未单独选择画布颜色时，画布使用与主题一致的底色 */
 export const THEME_CANVAS_BG: Record<'light' | 'dark', string> = {

@@ -4,6 +4,7 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -40,7 +41,7 @@ import {
   ZoomControl,
   zoomByShortcut,
 } from './components/ZoomControl';
-import { initialBoundArrowGeometry, isBindable } from './core/arrowRouting';
+import { bindingDistance, boundArrowGeometry, computeArrowRoute, edgePoint, isBindable, nearestPort, portSides, type RouteSide } from './core/arrowRouting';
 import { boundsOverlap, elementBounds, elementContainsPoint } from './core/geometry';
 import { createText } from './ElementUtils';
 import {
@@ -69,22 +70,23 @@ import { getScenePointerCoords } from './utils/coordinateUtils';
 const DEFAULT_TEXT_WIDTH = 160;
 const DEFAULT_TEXT_HEIGHT = 28;
 
-/** 箭头端点距离元素边界小于该值（场景坐标）时吸附 */
-const BIND_TOLERANCE = 28;
+const BIND_TOLERANCE = 12;
 
-/** 点到元素外接盒的距离（点在内部时为 0） */
-const distanceToElement = (
-  point: { x: number; y: number },
-  el: ExcalidrawElement,
-): number => {
-  const x1 = Math.min(el.x, el.x + el.width);
-  const x2 = Math.max(el.x, el.x + el.width);
-  const y1 = Math.min(el.y, el.y + el.height);
-  const y2 = Math.max(el.y, el.y + el.height);
-  const dx = Math.max(x1 - point.x, 0, point.x - x2);
-  const dy = Math.max(y1 - point.y, 0, point.y - y2);
-  return Math.hypot(dx, dy);
-};
+function planBinding(start: ExcalidrawElement | null, end: ExcalidrawElement | null,
+  from: RouteSide | undefined, to: RouteSide | undefined, obstacles: readonly ExcalidrawElement[]) {
+  if (!start || !end || start.id === end.id) return null;
+  const route = computeArrowRoute({ element: start }, { element: end }, {
+    obstacles,
+    fixedStart: from && { side: from, focus: 0 },
+    fixedEnd: to && { side: to, focus: 0 },
+  });
+  if (!route) return null;
+  return {
+    ...boundArrowGeometry(route),
+    startBinding: { elementId: start.id, side: route.start.side, focus: 0, pinned: !!from },
+    endBinding: { elementId: end.id, side: route.end.side, focus: 0, pinned: !!to },
+  };
+}
 
 /** 拖拽距离小于该值视为单击（屏幕像素） */
 const CLICK_SLOP = 3;
@@ -284,11 +286,13 @@ export const Canvas: React.FC<CanvasProps> = ({
     const elements = loadBoard(id);
     const board = useBoardStore.getState().boards.find((b) => b.id === id);
     useCanvasStore.getState().replaceAllElements(elements);
-    if (board?.viewBackgroundColor !== undefined) {
-      useCanvasStore
-        .getState()
-        .setViewBackgroundColor(board.viewBackgroundColor);
-    }
+    useCanvasStore.setState({
+      viewBackgroundColor: board?.viewBackgroundColor ?? '',
+      selectedElementIds: {},
+      undoStack: [],
+      redoStack: [],
+      isCurrentlyRecording: false,
+    });
     requestAnimationFrame(forceRender);
   };
 
@@ -333,6 +337,7 @@ export const Canvas: React.FC<CanvasProps> = ({
           showRulers,
           rulerUnit,
           bindingHighlightId,
+          arrowPreview: preview && editingArrowId ? { id: editingArrowId, ...preview } : null,
         };
         rendererRef.current.render(elements, appState);
       } catch (error) {
@@ -709,37 +714,14 @@ export const Canvas: React.FC<CanvasProps> = ({
   }, [initialized]);
 
   // 主题切换时重绘画布（未单独设置画布颜色时背景跟随主题）
-  const themeMode = useThemeStore((state) => state.mode);
+  const themeMode = useThemeStore((state) => state.resolved);
 
   // 当场景或状态变化时重新渲染
   // biome-ignore lint/correctness/useExhaustiveDependencies: 通过依赖 elements / themeMode 触发重绘，函数体内读取最新渲染状态
   useEffect(() => {
-    if (rendererRef.current && !editingText) {
-      try {
-        const elements = getNonDeletedElements();
-        const appState = {
-          viewBackgroundColor,
-          zoom,
-          offsetLeft: 0,
-          offsetTop: 0,
-          width,
-          height,
-          selectedElementIds,
-          scrollX,
-          scrollY,
-          currentTool,
-          gridSize: 20, // 网格大小
-          showGrid, // 添加网格显示状态
-          showRulers,
-          rulerUnit,
-        };
-        rendererRef.current.render(elements, appState);
-      } catch (error) {
-        console.error('渲染元素时出错:', error);
-      }
-    }
+    if (!editingText) forceRender();
   }, [
-    getNonDeletedElements,
+    forceRender,
     viewBackgroundColor,
     zoom,
     width,
@@ -877,6 +859,9 @@ export const Canvas: React.FC<CanvasProps> = ({
 
     if (selectionBox) {
       updateSelectionBox(sceneCoords, selectionBox);
+    }
+    if (currentTool === 'arrow') {
+      setBindingHighlightId(findBindableTarget(sceneCoords, '')?.id ?? null);
     }
   };
 
@@ -1302,14 +1287,12 @@ export const Canvas: React.FC<CanvasProps> = ({
     point: { x: number; y: number },
     excludeId: string,
   ): ExcalidrawElement | null => {
-    const others = useCanvasStore
-      .getState()
-      .getNonDeletedElements()
-      .filter((el) => el.id !== excludeId && isBindable(el));
+    const others = useCanvasStore.getState().getNonDeletedElements();
     let best: ExcalidrawElement | null = null;
-    let bestGap = BIND_TOLERANCE;
+    let bestGap = BIND_TOLERANCE / zoom.value;
     for (const el of others) {
-      const gap = distanceToElement(point, el);
+      if (el.id === excludeId || !isBindable(el)) continue;
+      const gap = bindingDistance(el, point);
       if (gap <= bestGap) {
         bestGap = gap;
         best = el;
@@ -1324,11 +1307,10 @@ export const Canvas: React.FC<CanvasProps> = ({
    * 绑定后箭头会随元素移动自动重算路径（见 Scene 里的重算逻辑），
    * 并在两个元素之间走正交避障路线——和 AI 的 connect 是同一套机制。
    */
-  const tryBindArrowElement = (
+  const arrowTargets = (
     arrow: ExcalidrawElement,
     created?: CreatingElement,
   ) => {
-    const store = useCanvasStore.getState();
     const pts = arrow.points;
     const from =
       pts && pts.length >= 2
@@ -1348,22 +1330,17 @@ export const Canvas: React.FC<CanvasProps> = ({
 
     const startEl = findBindableTarget(from, arrow.id);
     const endEl = findBindableTarget(to, arrow.id);
-    // 两端都要吸附到元素才绑定：只吸附一端的话几何意义不明确，
-    // 保持普通箭头（用户仍可用「连接」语义交给 AI）
-    if (!startEl || !endEl || startEl.id === endEl.id) return;
+    const radius = BIND_TOLERANCE / zoom.value;
+    return { startEl, endEl,
+      startSide: startEl ? nearestPort(startEl, from, radius) : undefined,
+      endSide: endEl ? nearestPort(endEl, to, radius) : undefined,
+    };
+  };
 
-    const geometry = initialBoundArrowGeometry(
-      { element: startEl },
-      { element: endEl },
-      { obstacles: store.getNonDeletedElements() },
-    );
-    // 用协作版本更新，让其他人的画布同步看到吸附结果；
-    // 这仍是一次创建操作的一部分（历史记录由创建批次覆盖），不会多出撤销点。
-    handleUpdateElementWithCollaboration(arrow.id, {
-      ...geometry,
-      startBinding: { elementId: startEl.id },
-      endBinding: { elementId: endEl.id },
-    } as Partial<ExcalidrawElement>);
+  const tryBindArrowElement = (arrow: ExcalidrawElement, created?: CreatingElement) => {
+    const { startEl, endEl, startSide, endSide } = arrowTargets(arrow, created);
+    const binding = planBinding(startEl, endEl, startSide, endSide, getNonDeletedElements());
+    if (binding) handleUpdateElementWithCollaboration(arrow.id, binding);
   };
 
   /** 用文本工具点击画布：创建文字元素并立即进入编辑 */
@@ -1464,6 +1441,7 @@ export const Canvas: React.FC<CanvasProps> = ({
   const handleContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (hasModalOpen) return;
     e.preventDefault(); // 阻止默认右键菜单
+    if (!editingText && polyline.finishOnContextMenu()) return;
 
     // 获取鼠标在屏幕上的位置
     const { clientX, clientY } = e;
@@ -1528,6 +1506,22 @@ export const Canvas: React.FC<CanvasProps> = ({
     setDragInfo,
   ]);
 
+  useEffect(() => setBindingHighlightId(null), [currentTool, activeBoardId]);
+  const editingArrowId = creatingElement?.type === 'arrow' ? creatingElement.elementId :
+    resizeInfo?.element.type === 'arrow' ? resizeInfo.element.id : null;
+  const editingArrow = editingArrowId && useCanvasStore.getState().scene.getElementById(editingArrowId);
+  const { startEl, endEl, startSide, endSide } = editingArrow ? arrowTargets(editingArrow, creatingElement ?? undefined) : { startEl: null, endEl: null };
+  const preview = useMemo(() => planBinding(startEl, endEl, startSide, endSide, getNonDeletedElements()),
+    [startEl, endEl, startSide, endSide, getNonDeletedElements]);
+  const hovered = bindingHighlightId && useCanvasStore.getState().scene.getElementById(bindingHighlightId);
+  const selectedArrow = selectedElements.length === 1 && selectedElements[0].type === 'arrow' ? selectedElements[0] : null;
+  const bound = selectedArrow?.startBinding && selectedArrow.endBinding;
+  const hint = editingArrow
+    ? preview ? '松开绑定' : !startEl ? '起点未连接' : endEl && endEl !== startEl ? '无法连接，请换一个连接点' : '拖到另一个图形上'
+    : hovered ? '可连接 · 拖到另一个图形' : selectedArrow ? bound ? '已绑定 · 移动图形时跟随' : '未绑定 · 两端需连接不同图形' : '';
+  const marks = preview ?? (!editingArrow && !hovered && bound ? selectedArrow : null);
+  const candidates = editingArrow ? [startEl, endEl !== startEl && endEl] : [hovered];
+
   return (
     <>
       <div
@@ -1589,10 +1583,26 @@ export const Canvas: React.FC<CanvasProps> = ({
           onMouseDown={handleMouseDown}
           onMouseMove={handleMouseMove}
           onMouseUp={handleMouseUp}
+          onMouseLeave={() => setBindingHighlightId(null)}
           onDoubleClick={handleDoubleClick}
         />
 
         {polyline.overlay}
+        {hint && currentTool !== 'polyline' && !hasModalOpen && <>
+          <svg aria-hidden="true" width="100%" height="100%" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }}>
+            <g transform={`translate(${scrollX} ${scrollY}) scale(${zoom.value})`} strokeWidth={2 / zoom.value}>
+              {candidates.map(target => target && <g key={target.id} stroke="#6366f1" fill="var(--lk-surface-raised)">
+                {portSides.map(side => {
+                  const [left, top] = edgePoint(target, side);
+                  return <circle key={side} cx={left} cy={top} r={4 / zoom.value} />;
+                })}
+              </g>)}
+              {marks?.points?.map(([left, top], index, points) => (index === 0 || index === points.length - 1) &&
+                <circle key={index} cx={marks.x + left} cy={marks.y + top} r={5 / zoom.value} fill="#15976d" stroke="white" />)}
+            </g>
+          </svg>
+          <div role="status" className={`lk-binding-hint${marks ? ' is-bound' : ''}`}>{hint}</div>
+        </>}
         {/* 选择框覆盖层 */}
         {selectionBox && (
           <SelectionOverlay

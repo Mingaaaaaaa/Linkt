@@ -1,4 +1,5 @@
 import type { ArrowBinding, ExcalidrawElement } from '../types';
+import { elementBounds, rotateVector, unrotatePoint } from './geometry';
 
 export type { ArrowBinding } from '../types';
 
@@ -132,63 +133,60 @@ export const isBoundArrow = (el: ExcalidrawElement): boolean =>
   el.type === 'arrow' && (el.startBinding != null || el.endBinding != null);
 
 /** 能否作为绑定目标：可见、几何合法、非箭头（矩形/菱形/椭圆/文字/图片都行） */
-/** 能否作为箭头的绑定目标：除箭头本身以外的可见、几何有效的元素 */
 export const isBindable = (el: ExcalidrawElement) =>
-  el.type !== 'arrow' && !isHiddenOrDeleted(el) && isValidBox(el);
+  el.type !== 'arrow' && el.type !== 'line' && el.type !== 'freeDraw' &&
+  !isHiddenOrDeleted(el) && isValidBox(el) && el.width > 0 && el.height > 0;
 
 const validFocus = (focus: number | undefined): number | undefined =>
   typeof focus === 'number' && Number.isFinite(focus)
     ? clamp(focus, -1, 1)
     : undefined;
 
-/**
- * 归一化锚点 → 局部坐标：focus ∈ [-1, 1] 映射到 [0, size]。
- * 注意在这里**不做夹取**：元素缩小后原来的 focus 可能指向角点之外，
- * 此时仍按原方向在边的延长线上取点（与 Excalidraw 的「按边延展」一致），
- * 再由 edgePoint 夹到元素边界内。
- */
-const localCoord = (focus: number, size: number) => (size * (focus + 1)) / 2;
+const contourRatio = (element: ExcalidrawElement, horizontal: number, vertical: number) => {
+  const across = Math.abs(horizontal * 2 / element.width);
+  const down = Math.abs(vertical * 2 / element.height);
+  if (element.type === 'diamond') return across + down;
+  if (element.type === 'ellipse') return Math.hypot(across, down);
+  return Math.max(across, down);
+};
 
-/**
- * 某条边在 focus 处的接触点（场景坐标）= 箭头端点要垂直贴住的点。
- *
- * 矩形/菱形：边是直线，(0, ±1) 恰好是角点，因此 focus 夹在 [0, 1]；
- * 椭圆：边是曲线，focus 按四分之一弧参数映射，focus = 0 落在弧的极值点，
- * 保证端点始终在外接盒边界上，箭头在附近保持水平/竖直。
- */
-const edgePoint = (
+export function bindingDistance(element: ExcalidrawElement, point: {x: number; y: number}) {
+  const local = element.angle ? unrotatePoint(element, point.x, point.y) : point;
+  const across = Math.abs(local.x - element.x - element.width / 2);
+  const down = Math.abs(local.y - element.y - element.height / 2);
+  const boxGap = Math.hypot(Math.max(0, across - element.width / 2), Math.max(0, down - element.height / 2));
+  if (element.type !== 'diamond' && element.type !== 'ellipse') return boxGap;
+  const ratio = contourRatio(element, across, down);
+  return ratio <= 1 ? 0 : Math.hypot(across, down) * (1 - 1 / ratio);
+}
+
+export const portSides = Object.keys(SIDE_NORMAL) as RouteSide[];
+
+export const edgePoint = (
   el: ExcalidrawElement,
   side: RouteSide,
-  focus: number,
+  focus = 0,
 ): RoutePoint => {
-  const w = el.width;
-  const h = el.height;
-  const t = (clamp(focus, -1, 1) * Math.PI) / 2;
-  if (el.type === 'ellipse') {
-    if (side === 'top' || side === 'bottom')
-      return [
-        el.x + w / 2 + (w / 2) * Math.sin(t),
-        side === 'top' ? el.y : el.y + h,
-      ];
-    return [
-      side === 'left' ? el.x : el.x + w,
-      el.y + h / 2 + (h / 2) * Math.sin(t),
-    ];
-  }
-  // 锚点可能落在角点之外：夹到该边范围内，保证端点仍在边上
-  const ux = clamp(localCoord(focus, w), 0, w);
-  const uy = clamp(localCoord(focus, h), 0, h);
-  switch (side) {
-    case 'top':
-      return [el.x + ux, el.y];
-    case 'bottom':
-      return [el.x + ux, el.y + h];
-    case 'left':
-      return [el.x, el.y + uy];
-    default:
-      return [el.x + w, el.y + uy];
-  }
+  const [normalX, normalY] = SIDE_NORMAL[side];
+  const across = (normalX || focus) * el.width / 2;
+  const down = (normalY || focus) * el.height / 2;
+  const local = rotateVector(across, down, -(el.angle || 0));
+  const ratio = contourRatio(el, local.x, local.y) || 1;
+  return [el.x + el.width / 2 + across / ratio, el.y + el.height / 2 + down / ratio];
 };
+
+export function nearestPort(element: ExcalidrawElement, point: {x: number; y: number}, radius: number) {
+  let selected: RouteSide | undefined;
+  for (const side of portSides) {
+    const [left, top] = edgePoint(element, side);
+    const distance = Math.hypot(point.x - left, point.y - top);
+    if (distance <= radius) {
+      selected = side;
+      radius = distance;
+    }
+  }
+  return selected;
+}
 
 /** 入口/出口方向：下/右边为 +1，上/左边为 -1 */
 const directionOf = (side: RouteSide): 1 | -1 =>
@@ -285,7 +283,6 @@ const DIR_COUNT = 8;
 
 /**
  * 8 个行进方向：0..3 为右/下/左/上，4..7 为 45° 斜向。
- * 斜向只是网格内部的「近路」，最终的折线会被拉直成正交线段（见 straighten）。
  */
 const DIRS: ReadonlyArray<readonly [number, number]> = [
   [1, 0],
@@ -539,199 +536,6 @@ const countTurns = (clean: readonly RoutePoint[]) => {
   return turns;
 };
 
-// ---------------------------------------------------------------- 折线拉直
-
-/**
- * 正交路径的坐标表示：轨迹依次经过 `xs[0] ↓ ys[0] → xs[1] ↓ ys[1] …`
- * （竖线开头），或 `ys[0] → xs[0] ↓ ys[1] → xs[1] …`（横线开头）。
- *
- * 实际用到的输入总是竖线开头（首段是竖直 stub），但两种都支持，
- * 这样函数本身是通用的，也方便单独测试。
- */
-interface OrthoPath {
-  xs: number[];
-  ys: number[];
-  startVertical: boolean;
-  origin: RoutePoint;
-}
-
-const sameNumber = (a: number, b: number) => Math.abs(a - b) < 1e-9;
-
-/**
- * 解析折线。首段方向由调用方给出（箭头的边决定），不能按「点 0→1」猜：
- * 首段短到被并掉之后，第 0、1 个点的连线可能已经换了方向。
- * 含斜段（兜底 L 形）时返回 null。
- */
-const parseOrtho = (
-  points: readonly RoutePoint[],
-  startVertical: boolean,
-): OrthoPath | null => {
-  const clean = simplifyPath(points);
-  if (clean.length < 2) return null;
-  for (let i = 1; i < clean.length; i++)
-    if (clean[i][0] !== clean[i - 1][0] && clean[i][1] !== clean[i - 1][1])
-      return null;
-  if ((clean[0][0] === clean[1][0]) !== startVertical) return null;
-  const xs: number[] = [clean[0][0]];
-  const ys: number[] = [clean[0][1]];
-  for (let i = 1; i < clean.length - 1; i++) {
-    if (clean[i][0] === clean[i - 1][0]) xs.push(clean[i][0]);
-    else ys.push(clean[i][1]);
-  }
-  if (startVertical) ys.push(clean[clean.length - 1][1]);
-  else xs.push(clean[clean.length - 1][0]);
-  return { xs, ys, startVertical, origin: clean[0] };
-};
-
-/** 坐标表示 → 折线 */
-const toPolyline = (path: OrthoPath): RoutePoint[] => {
-  const { xs, ys, startVertical } = path;
-  const out: RoutePoint[] = [[path.origin[0], path.origin[1]]];
-  if (startVertical) {
-    for (let i = 0; i < ys.length; i++) {
-      out.push([xs[i] ?? path.origin[0], ys[i]]);
-      out.push([xs[i + 1] ?? path.origin[0], ys[i]]);
-    }
-  } else {
-    for (let i = 0; i < xs.length; i++) {
-      out.push([xs[i], ys[i] ?? path.origin[1]]);
-      out.push([xs[i], ys[i + 1] ?? path.origin[1]]);
-    }
-  }
-  return out;
-};
-
-/**
- * 折线的「端点约束」：首尾两个 stub 的方向与长度。拉直只允许改动中间的线，
- * 结束时把这两段原样接回去，这样箭头在元素边附近始终垂直。
- */
-interface StubEnds {
-  startDir: number;
-  startLen: number;
-  endDir: number;
-  endLen: number;
-}
-
-/** 从折线（或网格路径）里读出首尾两段的方向与长度 */
-const stubEndsOf = (points: readonly RoutePoint[]): StubEnds | null => {
-  if (points.length < 3) return null;
-  const [a, b] = points;
-  const startVertical = a[0] === b[0];
-  const startLen = startVertical ? b[1] - a[1] : b[0] - a[0];
-  const endPoint = points[points.length - 1];
-  const beforeEnd = points[points.length - 2];
-  const endVertical = beforeEnd[0] === endPoint[0];
-  const endLen = endVertical
-    ? endPoint[1] - beforeEnd[1]
-    : endPoint[0] - beforeEnd[0];
-  return {
-    startDir: Math.sign(startLen),
-    startLen: Math.abs(startLen),
-    endDir: Math.sign(endLen),
-    endLen: Math.abs(endLen),
-  };
-};
-
-/**
- * 把 A* 的网格折线拉直成正交折线（L1 平滑 + 矩形拐角吸附）。
- *
- * 网格是 8 连通的，原始路径里因此有 45° 斜段和跟随障碍的锯齿。
- * 在**网格坐标**上做两种「线段方向不变」的操作，反复到稳定：
- *
- * 1. **对齐压实**：把一条线挪到隔一位的同向线上（`xs[i] → xs[i±2]`），
- *    斜向近路留下的一整排小步被压成直线；
- * 2. **矩形拐角吸附**：绕过矩形障碍时，拐角会被网格对齐到障碍边沿外一格，
- *    这里把它吸到障碍角落（`clearance` 外沿）上，路径变成贴着障碍的直角。
- *
- * 网格只负责判断「哪里能走」，最终坐标交给连续几何决定；首尾 stub
- * 的方向与长度最后被原样恢复，箭头因此始终垂直出入元素。
- */
-const straighten = (
-  points: readonly RoutePoint[],
-  startVertical: boolean,
-): RoutePoint[] => {
-  const ends = stubEndsOf(points);
-  const parsed = parseOrtho(points, startVertical);
-  if (!ends || !parsed) return simplifyPath([...points]);
-  // 路径只有一条「同向线」时不可能再压实，直接返回网格路径
-  if (parsed.xs.length <= 1 || parsed.ys.length <= 1)
-    return simplifyPath([...points]);
-  const limit = (parsed.xs.length + parsed.ys.length) * 4 + 8;
-  for (let pass = 0; pass < limit; pass++) {
-    if (collapsePass(parsed)) continue;
-    break;
-  }
-  return simplifyPath(restoreStubs(parsed, ends));
-};
-
-/**
- * 对齐压实：`xs[i]` 滑到 `xs[i±2]`、`ys[i]` 滑到 `ys[i±2]`。
- * 两条同向线重合后中间那对拐点消失；首尾 stub 所在的线不参与。
- */
-const collapsePass = (path: OrthoPath): boolean => {
-  const axes = [
-    { lines: path.xs, stubAt: path.startVertical ? 'start' : 'end' },
-    { lines: path.ys, stubAt: path.startVertical ? 'end' : 'start' },
-  ] as const;
-  for (const { lines, stubAt } of axes) {
-    for (let i = 0; i < lines.length; i++) {
-      if (!canMove(i, lines.length, stubAt)) continue;
-      for (const j of [i - 2, i + 2]) {
-        if (j < 0 || j >= lines.length) continue;
-        if (sameNumber(lines[j], lines[i])) continue;
-        lines[i] = lines[j];
-        return true;
-      }
-    }
-  }
-  return false;
-};
-
-/**
- * 恢复首尾 stub：拉直可能把首段 / 末段与相邻线对齐，这里按原方向、原长度
- * 重新伸出。首段方向由起点所在的边决定，末段方向由终点所在的边决定，
- * 因此箭头始终垂直出入元素；若拉直后末段与终点共轴，则在终点前补一个
- * 拐点形成垂直的最后一段。
- *
- * 首段与末段方向不同的两种情况（竖线开头 ↔ 横线开头）分别处理。
- */
-const restoreStubs = (path: OrthoPath, ends: StubEnds): RoutePoint[] => {
-  const poly = toPolyline(path);
-  if (poly.length === 0) return poly;
-  const verticalStart = path.startVertical;
-  const origin = poly[0];
-  const last = poly[poly.length - 1];
-  // 1. 首段：poly[1] 的另一个坐标与 origin 相同，只沿一个轴延伸
-  if (poly.length > 1) {
-    poly[1] = verticalStart
-      ? [origin[0], origin[1] + ends.startDir * ends.startLen]
-      : [origin[0] + ends.startDir * ends.startLen, origin[1]];
-  }
-  // 2. 末段：竖线开头时末段沿 x，否则沿 y
-  if (poly.length >= 3) {
-    const beforeLast = poly[poly.length - 2];
-    const endAlongX = verticalStart;
-    const collinear = endAlongX
-      ? beforeLast[1] === last[1]
-      : beforeLast[0] === last[0];
-    if (collinear) {
-      const junction: RoutePoint = endAlongX
-        ? [last[0] - ends.endDir * ends.endLen, last[1]]
-        : [last[0], last[1] - ends.endDir * ends.endLen];
-      poly.splice(poly.length - 1, 0, junction);
-    } else if (endAlongX) {
-      beforeLast[0] = last[0] - ends.endDir * ends.endLen;
-    } else {
-      beforeLast[1] = last[1] - ends.endDir * ends.endLen;
-    }
-  }
-  return poly;
-};
-
-/** 线 i 能否移动：首条线在「竖线开头 / 横线结尾」等组合里由 stub 钉死 */
-const canMove = (i: number, length: number, stubAt: 'start' | 'end') =>
-  !(stubAt === 'start' && i === 0) && !(stubAt === 'end' && i === length - 1);
-
 /** stub：箭头从接触点沿边的法线向外伸出的第一段 */
 const stubOf = (
   point: RoutePoint,
@@ -752,11 +556,12 @@ const inflatedBoxes = (
   for (const el of obstacles) {
     // 文本标签（节点标题、连线标注等）不当作硬障碍物膨胀，避免把正常连线逼到背面绕大圈
     if (skip.has(el.id) || el.type === 'text' || !isBindable(el)) continue;
+    const bounds = elementBounds(el);
     out.push({
-      x1: el.x - clearance,
-      y1: el.y - clearance,
-      x2: el.x + el.width + clearance,
-      y2: el.y + el.height + clearance,
+      x1: bounds.x1 - clearance,
+      y1: bounds.y1 - clearance,
+      x2: bounds.x2 + clearance,
+      y2: bounds.y2 + clearance,
     });
   }
   return out;
@@ -784,7 +589,6 @@ const pathAvoidsBoxes = (
 
 /**
  * 把含斜段的折线转成纯正交折线：每一段斜线拆成「先横后竖」的阶梯。
- * A* 用 45° 斜向步做近路、由 straighten 压实；少量斜段仍会残留，
  * 这里做最后一道兜底，保证连接线永远是直角折线。
  */
 const forceOrthogonal = (points: readonly RoutePoint[]): RoutePoint[] => {
@@ -809,6 +613,7 @@ const routeCandidate = (
   candidate: Candidate,
   boxes: readonly Box[],
   clearance: number,
+  endpoints: readonly Box[],
 ): { grid: RoutePoint[]; straightened: RoutePoint[] } | null => {
   const { start, end } = candidate;
   const startVertical = start.side === 'top' || start.side === 'bottom';
@@ -850,17 +655,35 @@ const routeCandidate = (
 
   const startStub = stubOf(start.point, start.side, clearance);
   const endStub = stubOf(end.point, end.side, clearance);
+  const blocked = [...boxes, ...endpoints];
+  const [left, top] = startStub;
+  const [right, bottom] = endStub;
+  const bends: RoutePoint[][] = [[[left, bottom]], [[right, top]]];
+  for (const column of [(left + right) / 2, Math.min(...endpoints.map(box => box.x1)) - clearance, Math.max(...endpoints.map(box => box.x2)) + clearance]) {
+    bends.push([[column, top], [column, bottom]]);
+  }
+  for (const row of [(top + bottom) / 2, Math.min(...endpoints.map(box => box.y1)) - clearance, Math.max(...endpoints.map(box => box.y2)) + clearance]) {
+    bends.push([[left, row], [right, row]]);
+  }
+  const paths = bends.map(turns => simplifyPath([startStub, ...turns, endStub]))
+    .filter(path => pathAvoidsBoxes(path, blocked))
+    .map(path => simplifyPath([start.point, ...path, end.point]))
+    .filter(path => pathAvoidsBoxes(path, boxes))
+    .sort((first, second) => routeLength(first) - routeLength(second) || first.length - second.length);
+  if (paths.length) return { grid: paths[0], straightened: paths[0] };
   for (let attempt = 0; attempt < ROUTER_ATTEMPTS; attempt++) {
     const grid = astar(
       startStub,
       dirIndex(start.side),
       endStub,
-      boxes,
+      blocked,
       ROUTER_PADDING + attempt * ROUTER_PADDING_GROWTH,
     );
     if (!grid) continue;
-    const joined = dedupe([start.point, ...grid.points, end.point]);
-    const straightened = forceOrthogonal(straighten(joined, startVertical));
+    const middle = forceOrthogonal(simplifyPath([startStub, ...grid.points.slice(1, -1), endStub]));
+    if (!pathAvoidsBoxes(middle, blocked)) continue;
+    const joined = [start.point, ...middle, end.point];
+    const straightened = simplifyPath(joined);
     const gridPoints = simplifyPath(joined);
     // 拉直与 stub 偶尔会擦到别的障碍：这一轮不算数，直接换候选
     if (!pathAvoidsBoxes(straightened, boxes)) continue;
@@ -987,13 +810,14 @@ export const computeArrowRoute = (
   );
   const rest = baseCandidates.filter((c) => dominant.indexOf(c) === -1);
   const candidates = [...dominant, ...rest];
+  const endpoints = [elementBounds(a.element), elementBounds(b.element)];
 
   for (const strict of [true, false]) {
     for (const candidate of candidates) {
       // 第一轮只尝试表里靠前的「正对面 + 相邻边」；全部连不通（例如元素
       // 互相包含、正对边被挡住）才放开反方向的组合
       if (strict && candidates.indexOf(candidate) >= PRIMARY_PAIRS) continue;
-      const routed = routeCandidate(candidate, boxes, clearance);
+      const routed = routeCandidate(candidate, boxes, clearance, endpoints);
       if (!routed) continue;
       // 拉直后的折线点更少、更接近直角；只在它同样不穿越障碍时采用
       const points = routed.straightened;
@@ -1115,6 +939,8 @@ export const rerouteBoundArrow = (
     a && b
       ? computeArrowRoute(a, b, {
           ...options,
+          fixedStart: start?.pinned && start.side ? {side: start.side, focus: start.focus} : options.fixedStart,
+          fixedEnd: end?.pinned && end.side ? {side: end.side, focus: end.focus} : options.fixedEnd,
           obstacles: options.obstacles ?? elements,
         })
       : null;

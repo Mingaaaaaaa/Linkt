@@ -1,11 +1,10 @@
 import { isDarkColor, resolveCanvasBackground } from '../ui/theme';
-import { isBoundArrow } from './core/arrowRouting';
+import { type BoundArrowGeometry, isBoundArrow } from './core/arrowRouting';
 import { unrotatePoint } from './core/geometry';
 import type {
   AppState,
   ExcalidrawFreeDrawElement,
   ExcalidrawImageElement,
-  ExcalidrawTextElement,
   NonDeletedExcalidrawElement,
 } from './types';
 
@@ -129,11 +128,30 @@ export type RenderAppState = Pick<
   gridSize?: number;
   /** 箭头拖拽接近可吸附元素时的高亮目标 */
   bindingHighlightId?: string | null;
+  arrowPreview?: (BoundArrowGeometry & { id: string }) | null;
 };
 
-export function textLayout(element: ExcalidrawTextElement) {
-  const align = element.textAlign || 'left';
-  const size = element.fontSize || 20;
+export function textLayout(element: NonDeletedExcalidrawElement) {
+  const embedded = element.type !== 'text';
+  const align = embedded ? 'center' : element.textAlign || 'left';
+  const lines = (element.text || '双击编辑文本').split(/\r?\n/);
+  let size = element.fontSize || 20;
+  if (embedded) {
+    const columns = lines.reduce(
+      (width, line) => Math.max(width, line.length),
+      1,
+    );
+    const horizontal = columns / Math.max(1, element.width - 8);
+    const vertical = (lines.length * 1.2) / Math.max(1, element.height - 8);
+    const ratio =
+      element.type === 'diamond'
+        ? horizontal + vertical
+        : element.type === 'ellipse'
+          ? Math.hypot(horizontal, vertical)
+          : Math.max(horizontal, vertical);
+    size = Math.min(size, 1 / ratio);
+  }
+  const lineHeight = size * 1.2;
   return {
     align,
     size,
@@ -144,8 +162,9 @@ export function textLayout(element: ExcalidrawTextElement) {
         : align === 'right'
           ? element.width
           : 0,
-    lineHeight: size * 1.2,
-    lines: (element.text || '双击编辑文本').split('\n'),
+    top: embedded ? (element.height - lines.length * lineHeight) / 2 : 0,
+    lineHeight,
+    lines,
   };
 }
 
@@ -156,7 +175,7 @@ export interface PaintTarget {
     element: NonDeletedExcalidrawElement,
     head: ArrowPoint & { angle: number },
   ): void;
-  renderTextElement(element: ExcalidrawTextElement): void;
+  renderTextElement(element: NonDeletedExcalidrawElement): void;
   renderFreeDrawElement(element: ExcalidrawFreeDrawElement): void;
   renderImageElement(element: ExcalidrawImageElement): void;
 }
@@ -169,7 +188,7 @@ export function paintElement(
     case 'image':
       return target.renderImageElement(element as ExcalidrawImageElement);
     case 'text':
-      return target.renderTextElement(element as ExcalidrawTextElement);
+      return target.renderTextElement(element);
     case 'freeDraw':
       if (element.points && element.points.length >= 2)
         target.renderFreeDrawElement(element as ExcalidrawFreeDrawElement);
@@ -184,6 +203,10 @@ export function paintElement(
     case 'ellipse':
     case 'rectangle':
     case 'diamond':
+      target.drawShape(element);
+      if (typeof element.text === 'string' && element.text.trim())
+        target.renderTextElement(element);
+      return;
     case 'line':
       return target.drawShape(element);
     default: {
@@ -202,8 +225,12 @@ export function traceStroke(
 ) {
   ctx.moveTo(points[0][0], points[0][1]);
   const last = points.length - 1;
+  const triangle =
+    last === 3 &&
+    points[0][0] === points[last][0] &&
+    points[0][1] === points[last][1];
   for (let i = 1; i < points.length; i++) {
-    if (last < 2) {
+    if (triangle || last < 2) {
       ctx.lineTo(points[i][0], points[i][1]);
     } else if (i < last) {
       const [cx, cy] = points[i];
@@ -328,7 +355,10 @@ export class Renderer implements PaintTarget {
     const basePad = canCull ? Math.max(24, 24 / zoomValue) : 0;
 
     for (let i = 0; i < elements.length; i++) {
-      const element = elements[i];
+      const original = elements[i];
+      const element = appState.arrowPreview?.id === original.id
+        ? { ...original, ...appState.arrowPreview }
+        : original;
       if (!isDrawable(element)) continue;
       if (
         canCull &&
@@ -643,7 +673,7 @@ export class Renderer implements PaintTarget {
     for (const shape of this.shapesFor(element)) this.roughCanvas.draw(shape);
   }
 
-  renderTextElement(element: ExcalidrawTextElement) {
+  renderTextElement(element: NonDeletedExcalidrawElement) {
     const { ctx } = this;
     const layout = textLayout(element);
     ctx.font = `${layout.size}px ${layout.family}`;
@@ -651,7 +681,11 @@ export class Renderer implements PaintTarget {
     ctx.textAlign = layout.align;
     ctx.textBaseline = 'top';
     for (let index = 0; index < layout.lines.length; index++)
-      ctx.fillText(layout.lines[index], layout.left, index * layout.lineHeight);
+      ctx.fillText(
+        layout.lines[index],
+        layout.left,
+        layout.top + index * layout.lineHeight,
+      );
   }
 
   /**
@@ -723,19 +757,24 @@ export class Renderer implements PaintTarget {
     ctx.fillStyle = 'rgba(99, 102, 241, 0.08)';
     ctx.lineWidth = 2 / z;
     ctx.setLineDash([6 / z, 4 / z]);
-    const pad = 6 / z;
-    ctx.fillRect(
-      element.x - pad,
-      element.y - pad,
-      element.width + pad * 2,
-      element.height + pad * 2,
-    );
-    ctx.strokeRect(
-      element.x - pad,
-      element.y - pad,
-      element.width + pad * 2,
-      element.height + pad * 2,
-    );
+    const halfWidth = element.width / 2;
+    const halfHeight = element.height / 2;
+    ctx.translate(element.x + halfWidth, element.y + halfHeight);
+    ctx.rotate(element.angle);
+    ctx.beginPath();
+    if (element.type === 'ellipse') {
+      ctx.ellipse(0, 0, halfWidth, halfHeight, 0, 0, Math.PI * 2);
+    } else if (element.type === 'diamond') {
+      ctx.moveTo(0, -halfHeight);
+      ctx.lineTo(halfWidth, 0);
+      ctx.lineTo(0, halfHeight);
+      ctx.lineTo(-halfWidth, 0);
+      ctx.closePath();
+    } else {
+      ctx.rect(-halfWidth, -halfHeight, element.width, element.height);
+    }
+    ctx.fill();
+    ctx.stroke();
     ctx.restore();
   }
 

@@ -47,6 +47,12 @@ export function usePolyline(
       if (vertices.length) setCursor(point);
     },
     finish,
+    finishOnContextMenu() {
+      if (!active || !vertices.length) return false;
+      if (vertices.length === 1) setVertices([]);
+      else finish();
+      return true;
+    },
     onKey(event: KeyboardEvent) {
       if (!active || !vertices.length) return false;
       if (event.key === 'Enter') finish();
@@ -58,7 +64,14 @@ export function usePolyline(
     },
     overlay: active && (
       <>
-        <div className="lk-polyline-hint">单击加点 · 双击或回车结束 · 点起点闭合 · Esc 取消</div>
+        <div className="lk-polyline-hint" onMouseEnter={() => setCursor(null)}>
+          {!vertices.length ? '单击加点 · 右键、双击或回车结束 · 点起点闭合' : <>
+            <button type="button" className="lk-btn lk-btn-ghost lk-btn-sm" aria-label="撤回上一个点" onClick={() => setVertices(vertices.slice(0, -1))}>撤一点</button>
+            <button type="button" className="lk-btn lk-btn-ghost lk-btn-sm" aria-label="取消折线" onClick={() => setVertices([])}>取消</button>
+            <button type="button" className="lk-btn lk-btn-ghost lk-btn-sm" aria-label="闭合折线" disabled={vertices.length < 3} onClick={() => finish([...vertices, vertices[0]])}>闭合</button>
+            <button type="button" className="lk-btn lk-btn-primary lk-btn-sm" aria-label="完成折线" disabled={vertices.length < 2} onClick={() => finish()}>完成折线 ↵</button>
+          </>}
+        </div>
         {vertices.length > 0 && <svg aria-hidden="true" width="100%" height="100%" style={{position:'absolute',inset:0,pointerEvents:'none'}}>
           <g transform={`translate(${scrollX} ${scrollY}) scale(${zoom})`} stroke="var(--lk-accent)" strokeWidth={1.5 / zoom} fill="none">
             <polyline points={vertices.map(point => `${point.x},${point.y}`).join(' ')} />

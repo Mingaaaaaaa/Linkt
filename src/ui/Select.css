@@ -137,6 +137,23 @@
   min-height: 132px;
 }
 
+.lk-select2-footer {
+  flex: none;
+  padding: 10px 14px;
+  border: 0;
+  border-top: 1px solid var(--lk-border);
+  background: var(--lk-surface);
+  color: var(--lk-text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.lk-select2-footer:hover,
+.lk-select2-footer:focus-visible {
+  background: var(--lk-surface-muted);
+}
+
 .lk-select2-option {
   display: flex;
   align-items: center;

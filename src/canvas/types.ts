@@ -15,6 +15,7 @@ export type ArrowBinding = {
   focus: number;
   /** 当前所在的边（交互固定端点时使用；自动路由会刷新它） */
   side?: 'top' | 'right' | 'bottom' | 'left';
+  pinned?: boolean;
   /** 端点与元素之间的间隙（px），缺省 15 */
   gap?: number;
 };
@@ -59,6 +60,9 @@ export type ExcalidrawElement = {
    */
   points?: Array<[number, number]>;
   text?: string;
+  fontSize?: number;
+  fontFamily?: string;
+  textAlign?: 'left' | 'center' | 'right';
   /** 绑定箭头：起点连接的证据（未绑定/旧数据为 undefined） */
   startBinding?: ArrowBinding;
   /** 绑定箭头：终点连接的证据（未绑定/旧数据为 undefined） */
@@ -90,9 +94,6 @@ export type ExcalidrawLineElement = ExcalidrawElement & {
 export type ExcalidrawTextElement = ExcalidrawElement & {
   type: 'text';
   text: string;
-  fontSize?: number;
-  fontFamily?: string;
-  textAlign?: 'left' | 'center' | 'right';
   verticalAlign?: 'top' | 'middle' | 'bottom';
 };
 

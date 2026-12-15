@@ -630,6 +630,15 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       const target = e.target as Node;
       if (menuRef.current?.contains(target)) return;
       if (anchorEl?.contains(target)) return;
+      const listId =
+        target instanceof Element && target.closest('[role="listbox"]')?.id;
+      if (
+        listId &&
+        menuRef.current?.querySelector(
+          `[aria-controls="${CSS.escape(listId)}"]`,
+        )
+      )
+        return;
       onClose();
     };
     document.addEventListener('mousedown', handleClickOutside);

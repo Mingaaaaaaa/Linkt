@@ -77,9 +77,10 @@
   }
 }
 
+.lk-binding-hint,
 .lk-polyline-hint {
   position: absolute;
-  bottom: 24px;
+  bottom: 52px;
   left: 50%;
   width: max-content;
   max-width: 90%;
@@ -92,6 +93,16 @@
   font-size: 12px;
   pointer-events: none;
 }
+.lk-polyline-hint:has(button) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 5px;
+  pointer-events: auto;
+  box-shadow: var(--lk-shadow-sm);
+}
+.lk-binding-hint { color: var(--lk-text); }
+.lk-binding-hint.is-bound { border-color: #15976d; }
 
 @media (min-width: 769px) and (max-width: 1180px) {
   .lk-toolbar-center { top: 70px; }

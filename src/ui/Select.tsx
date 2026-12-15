@@ -66,6 +66,7 @@ interface SelectProps {
   className?: string;
   popupMinWidth?: number;
   popupClassName?: string;
+  footerAction?: { label: string; onClick: () => void };
   'aria-label'?: string;
 }
 
@@ -92,6 +93,7 @@ export const Select: React.FC<SelectProps> = ({
   className,
   popupMinWidth = 0,
   popupClassName = '',
+  footerAction,
   'aria-label': ariaLabel,
 }) => {
   const [open, setOpen] = useState(false);
@@ -474,6 +476,17 @@ export const Select: React.FC<SelectProps> = ({
                     className="lk-select2-search-input"
                     value={query}
                     onChange={(e) => handleQueryChange(e.target.value)}
+                    onKeyDown={
+                      footerAction
+                        ? (event) => {
+                            if (
+                              event.key !== 'Tab' &&
+                              !event.nativeEvent.isComposing
+                            )
+                              handleKeyDown(event);
+                          }
+                        : undefined
+                    }
                     placeholder="搜索…"
                     aria-label="搜索选项"
                     autoComplete="off"
@@ -501,6 +514,26 @@ export const Select: React.FC<SelectProps> = ({
                   rows.map(renderRow)
                 )}
               </div>
+              {footerAction && (
+                <button
+                  type="button"
+                  className="lk-select2-footer"
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === 'Escape' ||
+                      (event.key === 'Tab' && !event.shiftKey)
+                    )
+                      handleKeyDown(event);
+                  }}
+                  onClick={() => {
+                    setOpen(false);
+                    triggerRef.current?.focus();
+                    footerAction.onClick();
+                  }}
+                >
+                  {footerAction.label}
+                </button>
+              )}
             </div>,
             document.body,
           )

@@ -237,7 +237,7 @@ const renderSVGElements = (
       layout.lines.forEach((line, index) => {
         const span = document.createElementNS(svgNS, 'tspan');
         span.setAttribute('x', String(layout.left));
-        span.setAttribute('y', String(index * layout.lineHeight));
+        span.setAttribute('y', String(layout.top + index * layout.lineHeight));
         span.textContent = line;
         text.appendChild(span);
       });
