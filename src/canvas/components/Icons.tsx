@@ -54,6 +54,18 @@ export const RectangleIcon: React.FC<IconProps> = (props) => (
   </IconBase>
 );
 
+export const DiamondIcon: React.FC<IconProps> = (props) => (
+  <IconBase {...props}><path d="M12 2.5 21.5 12 12 21.5 2.5 12Z" /></IconBase>
+);
+
+export const PolylineIcon: React.FC<IconProps> = (props) => (
+  <IconBase {...props}>
+    <path d="m3 17 6-10 6 10 6-10" />
+    <circle cx="9" cy="7" r="1.5" fill="currentColor" />
+    <circle cx="15" cy="17" r="1.5" fill="currentColor" />
+  </IconBase>
+);
+
 export const EllipseIcon: React.FC<IconProps> = (props) => (
   <IconBase {...props}>
     <ellipse cx="12" cy="12" rx="8.5" ry="6.5" />

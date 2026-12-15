@@ -77,6 +77,26 @@
   }
 }
 
+.lk-polyline-hint {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  width: max-content;
+  max-width: 90%;
+  transform: translateX(-50%);
+  padding: 7px 12px;
+  background: var(--lk-surface-raised);
+  color: var(--lk-text-secondary);
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-lg);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+@media (min-width: 769px) and (max-width: 1180px) {
+  .lk-toolbar-center { top: 70px; }
+}
+
 .lk-undo-redo {
   display: flex;
   align-items: center;

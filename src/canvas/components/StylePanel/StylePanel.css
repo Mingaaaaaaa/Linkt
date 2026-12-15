@@ -19,6 +19,42 @@
   animation: lk-slide-in-left 200ms var(--lk-ease);
 }
 
+.style-transform-row,
+.style-angle,
+.style-transform-row button {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--lk-text-secondary);
+}
+
+.style-transform-row {
+  padding: 8px 10px;
+}
+
+.style-transform-row:not(:last-child) {
+  border-bottom: 1px solid var(--lk-border);
+}
+
+.style-angle input,
+.style-transform-row button {
+  height: 28px;
+  padding: 0 7px;
+  background: var(--lk-surface);
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-sm);
+  font: inherit;
+  color: inherit;
+}
+
+.style-angle input { width: 59px; }
+.style-transform-row button { cursor: pointer; }
+.style-lock { margin-left: auto; }
+.style-transform-row button:hover {
+  background: var(--lk-accent-soft);
+  color: var(--lk-accent);
+}
+
 .style-panel-section {
   display: flex;
   flex-direction: column;

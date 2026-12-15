@@ -147,6 +147,8 @@ export type AppState = {
 export type ToolType =
   | 'selection'
   | 'rectangle'
+  | 'diamond'
+  | 'polyline'
   | 'ellipse'
   | 'line'
   | 'arrow'

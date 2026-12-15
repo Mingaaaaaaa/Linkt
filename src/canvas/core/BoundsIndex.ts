@@ -1,5 +1,5 @@
 import type { ExcalidrawElement } from '../types';
-import { type Bounds, boundsContain, elementBounds } from './geometry';
+import { type Bounds, elementBounds, elementContainsPoint } from './geometry';
 
 /**
  * Uniform-grid spatial index over element bounds.
@@ -113,7 +113,7 @@ export class BoundsIndex {
     if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
     for (let i = this.elements.length - 1; i >= 0; i--) {
       const el = this.elements[i];
-      if (!el.isDeleted && boundsContain(elementBounds(el), x, y)) return el;
+      if (!el.isDeleted && elementContainsPoint(el, x, y)) return el;
     }
     return null;
   }
@@ -132,14 +132,14 @@ export class BoundsIndex {
         const idx = bucket[i];
         if (
           idx > best &&
-          boundsContain(elementBounds(this.elements[idx]), x, y)
+          elementContainsPoint(this.elements[idx], x, y)
         )
           best = idx;
       }
     }
     for (let i = 0; i < this.overflow.length; i++) {
       const idx = this.overflow[i];
-      if (idx > best && boundsContain(elementBounds(this.elements[idx]), x, y))
+      if (idx > best && elementContainsPoint(this.elements[idx], x, y))
         best = idx;
     }
     return best === -1 ? null : this.elements[best];

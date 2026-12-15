@@ -355,7 +355,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
         label="剪切"
         shortcut="Ctrl+X"
         onClick={handleCut}
-        disabled={!hasSelection}
+        disabled={!hasSelection || getElements().some(element => selectedElementIds[element.id] && element.locked)}
       />
 
       <div className="lk-menu-separator" />

@@ -1,4 +1,18 @@
-import type { ExcalidrawElement } from '../types';
+import type { ExcalidrawElement, PointerCoords } from '../types';
+
+export function polylineGeometry(path: readonly PointerCoords[]) {
+  let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
+  for (const point of path) {
+    left = Math.min(left, point.x);
+    top = Math.min(top, point.y);
+    right = Math.max(right, point.x);
+    bottom = Math.max(bottom, point.y);
+  }
+  return {
+    x: left, y: top, width: right - left, height: bottom - top,
+    points: path.map<[number,number]>(point => [point.x - left, point.y - top]),
+  };
+}
 
 /**
  * Axis-aligned bounds of an element. `x1`/`y1` are inclusive, `x2`/`y2` exclusive-ish
@@ -12,12 +26,36 @@ export interface Bounds {
 }
 
 /** The hit-test rectangle used by every pointer interaction in the app. */
-export const elementBounds = (el: ExcalidrawElement): Bounds => ({
+const unrotatedBounds = (el: ExcalidrawElement): Bounds => ({
   x1: el.x,
   y1: el.y,
   x2: el.x + el.width,
   y2: el.y + el.height,
 });
+
+export function elementBounds(element: ExcalidrawElement): Bounds {
+  if (!element.angle) return unrotatedBounds(element);
+  const cosine = Math.abs(Math.cos(element.angle));
+  const sine = Math.abs(Math.sin(element.angle));
+  const centerX = element.x + element.width / 2;
+  const centerY = element.y + element.height / 2;
+  const halfWidth = (element.width * cosine + element.height * sine) / 2;
+  const halfHeight = (element.height * cosine + element.width * sine) / 2;
+  return { x1: centerX - halfWidth, y1: centerY - halfHeight, x2: centerX + halfWidth, y2: centerY + halfHeight };
+}
+
+export function rotateVector(dx: number, dy: number, angle: number) {
+  const cosine = Math.cos(angle);
+  const sine = Math.sin(angle);
+  return { x: dx * cosine - dy * sine, y: dx * sine + dy * cosine };
+}
+
+export function unrotatePoint(element: ExcalidrawElement, sceneX: number, sceneY: number) {
+  const centerX = element.x + element.width / 2;
+  const centerY = element.y + element.height / 2;
+  const delta = rotateVector(sceneX - centerX, sceneY - centerY, -element.angle);
+  return { x: centerX + delta.x, y: centerY + delta.y };
+}
 
 /** Point-in-rectangle test, inclusive on both boundaries (matches legacy behaviour). */
 export const boundsContain = (b: Bounds, x: number, y: number): boolean =>
@@ -28,7 +66,13 @@ export const elementContainsPoint = (
   el: ExcalidrawElement,
   x: number,
   y: number,
-): boolean => boundsContain(elementBounds(el), x, y);
+): boolean => {
+  if (el.angle) {
+    const local = unrotatePoint(el, x, y);
+    return boundsContain(unrotatedBounds(el), local.x, local.y);
+  }
+  return boundsContain(unrotatedBounds(el), x, y);
+};
 
 /**
  * Bounding box of a set of elements. Returns `null` for an empty set.

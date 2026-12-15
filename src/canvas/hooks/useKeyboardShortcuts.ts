@@ -9,6 +9,7 @@ interface CopyableElement extends ExcalidrawElement {
 }
 
 interface KeyboardShortcutsProps {
+  onDraftKey?: (event: KeyboardEvent) => boolean;
   selectedElementIds: Record<string, boolean>;
   deleteElement: (id: string) => void;
   setSelectedElementIds: (ids: Record<string, boolean>) => void;
@@ -41,6 +42,7 @@ interface KeyboardShortcutsProps {
 }
 
 export const useKeyboardShortcuts = ({
+  onDraftKey,
   selectedElementIds,
   deleteElement,
   setSelectedElementIds,
@@ -94,6 +96,11 @@ export const useKeyboardShortcuts = ({
           target.tagName === 'SELECT' ||
           target.isContentEditable)
       ) {
+        return;
+      }
+
+      if (onDraftKey?.(e)) {
+        e.preventDefault();
         return;
       }
 
@@ -401,6 +408,7 @@ export const useKeyboardShortcuts = ({
       window.removeEventListener('keyup', handleKeyUp);
     };
   }, [
+    onDraftKey,
     selectedElementIds,
     deleteElement,
     setSelectedElementIds,

@@ -11,6 +11,7 @@ import {
 } from './components';
 import {
   ArrowIcon,
+  DiamondIcon,
   EllipseIcon,
   EraserIcon,
   FreeDrawIcon,
@@ -18,6 +19,7 @@ import {
   ImageIcon,
   LineIcon,
   MenuIcon,
+  PolylineIcon,
   RectangleIcon,
   SelectionIcon,
   TextIcon,
@@ -61,8 +63,10 @@ const TOOL_GROUPS: { id: string; tools: ToolDef[] }[] = [
     id: 'shapes',
     tools: [
       { name: 'rectangle', label: '矩形', icon: RectangleIcon },
+      { name: 'diamond', label: '菱形', icon: DiamondIcon },
       { name: 'ellipse', label: '椭圆', icon: EllipseIcon },
       { name: 'line', label: '直线', icon: LineIcon },
+      { name: 'polyline', label: '折线', icon: PolylineIcon },
       { name: 'arrow', label: '箭头', icon: ArrowIcon },
     ],
   },

@@ -41,6 +41,7 @@ import {
   zoomByShortcut,
 } from './components/ZoomControl';
 import { initialBoundArrowGeometry, isBindable } from './core/arrowRouting';
+import { boundsOverlap, elementBounds, elementContainsPoint } from './core/geometry';
 import { createText } from './ElementUtils';
 import {
   useCanvasGestures,
@@ -51,6 +52,7 @@ import {
 } from './hooks';
 import { useCollaborationSync } from './hooks/useCollaborationSync';
 import { useImageHandling } from './hooks/useImageHandling';
+import { usePolyline } from './hooks/usePolyline';
 import { useTouchGestures } from './hooks/useTouchGestures';
 import { Renderer } from './Renderer';
 import { Toolbar } from './Toolbar';
@@ -393,6 +395,7 @@ export const Canvas: React.FC<CanvasProps> = ({
         .scene.getElementById(elementId);
       // 如果元素存在，记录原始版本号用于冲突检测
       if (currentElement && source === UPDATE_SOURCE.LOCAL) {
+        if (currentElement.locked && updates.locked !== false) return;
         updates = {
           ...updates,
           originalVersion: currentElement.version || 1,
@@ -446,6 +449,7 @@ export const Canvas: React.FC<CanvasProps> = ({
       const store = useCanvasStore.getState();
 
       if (source === UPDATE_SOURCE.LOCAL) {
+        updates = updates.filter(({id}) => !store.scene.getElementById(id)?.locked);
         store.updateElements(updates);
         if (collaborationSession?.isConnected) {
           for (const { id, changes } of updates) {
@@ -463,6 +467,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     (elementId: string, source = UPDATE_SOURCE.LOCAL) => {
       // 只有本地操作才需要记录历史和发送到服务器
       if (source === UPDATE_SOURCE.LOCAL) {
+        if (useCanvasStore.getState().scene.getElementById(elementId)?.locked) return;
         deleteElement(elementId);
         if (collaborationSession?.isConnected) {
           collaborationService.deleteElement(elementId);
@@ -553,8 +558,12 @@ export const Canvas: React.FC<CanvasProps> = ({
     };
   };
 
+  const polyline = usePolyline(currentTool === 'polyline', activeBoardId, zoom.value,
+    scrollX, scrollY, handleAddElementWithCollaboration, setSelectedElementIds);
+
   // 使用键盘快捷键
   useKeyboardShortcuts({
+    onDraftKey: polyline.onKey,
     selectedElementIds,
     deleteElement: handleDeleteElementWithCollaboration,
     setSelectedElementIds,
@@ -818,6 +827,7 @@ export const Canvas: React.FC<CanvasProps> = ({
 
     // 保存光标位置，用于协同编辑
     lastCursorPositionRef.current = sceneCoords;
+    if (currentTool === 'polyline' && !panInfo) polyline.move(sceneCoords);
 
     // 如果有其他人在房间，且距离上次发送已超过100ms，立即发送位置更新
     if (
@@ -1056,6 +1066,12 @@ export const Canvas: React.FC<CanvasProps> = ({
       return;
     }
 
+    if (e.button !== 0) return;
+    if (currentTool === 'polyline') {
+      if (e.detail < 2) polyline.addPoint(sceneCoords);
+      return;
+    }
+
     // 获取所有元素和当前选中的元素
     const elements = getNonDeletedElements();
     const selectedElementIds = appstate.selectedElementIds;
@@ -1097,17 +1113,14 @@ export const Canvas: React.FC<CanvasProps> = ({
 
     // 检查点击是否在任何选中的元素内部
     const isClickInsideSelectedElement = selectedElementsArray.some(
-      (element) =>
-        sceneCoords.x >= element.x &&
-        sceneCoords.x <= element.x + element.width &&
-        sceneCoords.y >= element.y &&
-        sceneCoords.y <= element.y + element.height,
+      (element) => elementContainsPoint(element, sceneCoords.x, sceneCoords.y),
     );
 
     // 如果有选中的元素且当前工具是选择工具
     if (hasSelectedElements && (currentTool === 'selection' || !currentTool)) {
       // 如果点击在选中元素内部，开始拖动操作
       if (isClickInsideSelectedElement) {
+        if (selectedElementsArray.some(element => element.locked)) return;
         setDragInfo({
           elementIds: selectedElementsArray.map((el) => el.id),
           startX: sceneCoords.x,
@@ -1126,14 +1139,10 @@ export const Canvas: React.FC<CanvasProps> = ({
         let hitAnyElement = false;
         for (let i = elements.length - 1; i >= 0; i--) {
           const element = elements[i];
-          if (
-            sceneCoords.x >= element.x &&
-            sceneCoords.x <= element.x + element.width &&
-            sceneCoords.y >= element.y &&
-            sceneCoords.y <= element.y + element.height
-          ) {
+          if (elementContainsPoint(element, sceneCoords.x, sceneCoords.y)) {
             hitAnyElement = true;
             setSelectedElementIds({ [element.id]: true });
+            if (element.locked) return;
 
             // 立即开始拖动此元素
             setDragInfo({
@@ -1170,6 +1179,7 @@ export const Canvas: React.FC<CanvasProps> = ({
         handleSelectionMouseDown(sceneCoords);
         break;
       case 'rectangle':
+      case 'diamond':
       case 'ellipse':
       case 'line':
       case 'arrow':
@@ -1219,14 +1229,7 @@ export const Canvas: React.FC<CanvasProps> = ({
       const { x, y, width, height } = selectionBox;
 
       elements.forEach((element) => {
-        if (
-          !(
-            element.x > x + width ||
-            element.x + element.width < x ||
-            element.y > y + height ||
-            element.y + element.height < y
-          )
-        ) {
+        if (boundsOverlap(elementBounds(element), { x1: x, y1: y, x2: x + width, y2: y + height })) {
           selectedIds[element.id] = true;
         }
       });
@@ -1243,22 +1246,7 @@ export const Canvas: React.FC<CanvasProps> = ({
 
   // 处理选择工具的鼠标按下事件
   const handleSelectionMouseDown = (sceneCoords: PointerCoords) => {
-    const elements = getNonDeletedElements();
-    let hitElement: NonDeletedExcalidrawElement | null = null;
-
-    // 检查是否点击了元素，从后往前检查（后添加的元素在上层）
-    for (let i = elements.length - 1; i >= 0; i--) {
-      const element = elements[i];
-      if (
-        sceneCoords.x >= element.x &&
-        sceneCoords.x <= element.x + element.width &&
-        sceneCoords.y >= element.y &&
-        sceneCoords.y <= element.y + element.height
-      ) {
-        hitElement = element;
-        break;
-      }
-    }
+    const hitElement = getElementAt(sceneCoords.x, sceneCoords.y);
 
     if (hitElement) {
       // 选中元素
@@ -1456,6 +1444,7 @@ export const Canvas: React.FC<CanvasProps> = ({
   // 处理双击事件，用于编辑文本
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     if (hasModalOpen) return;
+    if (currentTool === 'polyline') return polyline.finish();
     const { clientX, clientY } = e;
     const sceneCoords = getScenePointerCoords(
       clientX,
@@ -1474,10 +1463,7 @@ export const Canvas: React.FC<CanvasProps> = ({
       const element = elements[i];
       if (
         element.type === 'text' &&
-        sceneCoords.x >= element.x &&
-        sceneCoords.x <= element.x + element.width &&
-        sceneCoords.y >= element.y &&
-        sceneCoords.y <= element.y + element.height
+        !element.locked && elementContainsPoint(element, sceneCoords.x, sceneCoords.y)
       ) {
         // 开始编辑文本
         openTextEditor(element as ExcalidrawTextElement);
@@ -1619,6 +1605,7 @@ export const Canvas: React.FC<CanvasProps> = ({
           onDoubleClick={handleDoubleClick}
         />
 
+        {polyline.overlay}
         {/* 选择框覆盖层 */}
         {selectionBox && (
           <SelectionOverlay

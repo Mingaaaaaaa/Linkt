@@ -1,5 +1,6 @@
 import { isDarkColor, resolveCanvasBackground } from '../ui/theme';
 import { isBoundArrow } from './core/arrowRouting';
+import { unrotatePoint } from './core/geometry';
 import type {
   AppState,
   ExcalidrawFreeDrawElement,
@@ -586,7 +587,7 @@ export class Renderer implements PaintTarget {
       // 重置透明度，确保选择框和控制点不受透明度影响
       ctx.globalAlpha = 1;
       this.renderSelectionBorder(element, appState);
-      this.renderResizeHandles(element, appState);
+      if (!element.locked) this.renderResizeHandles(element, appState);
     }
     ctx.restore();
   }
@@ -795,7 +796,12 @@ export class Renderer implements PaintTarget {
     y: number,
     zoom: number,
   ): ResizeHandle | null {
-    if (!element) return null;
+    if (!element || element.locked) return null;
+    if (element.angle) {
+      const localPoint = unrotatePoint(element, x, y);
+      x = localPoint.x;
+      y = localPoint.y;
+    }
     const handleSize = 8 / zoom;
     const isLine = element.type === 'line' || element.type === 'arrow';
     let local: { x: number; y: number; handle: ResizeHandle }[];

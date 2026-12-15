@@ -2,10 +2,8 @@ import { useState } from 'react';
 import { defaultStrokeColor } from '../../ui/theme';
 import {
   createArrow,
-  createEllipse,
+  createElement,
   createFreeDraw,
-  createLine,
-  createRectangle,
   createText,
   simplifyPath,
 } from '../ElementUtils';
@@ -36,17 +34,10 @@ export const useElementCreation = (
 
     switch (type) {
       case 'rectangle':
-        newElement = createRectangle(sceneCoords.x, sceneCoords.y, 1, 1, {
-          seed,
-        });
-        break;
+      case 'diamond':
       case 'ellipse':
-        newElement = createEllipse(sceneCoords.x, sceneCoords.y, 1, 1, {
-          seed,
-        });
-        break;
       case 'line':
-        newElement = createLine(sceneCoords.x, sceneCoords.y, 1, 1, { seed });
+        newElement = createElement(type, sceneCoords.x, sceneCoords.y, 1, 1, { seed });
         break;
       case 'arrow':
         newElement = createArrow(sceneCoords.x, sceneCoords.y, 1, 1, { seed });

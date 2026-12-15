@@ -1,4 +1,5 @@
 import type React from 'react';
+import { isBoundArrow } from '../../core/arrowRouting';
 import type { ExcalidrawElement, ExcalidrawTextElement } from '../../types';
 import { AlignmentSection } from './StylePanelSections/AlignmentSection';
 import { ColorSection } from './StylePanelSections/ColorSection';
@@ -27,6 +28,24 @@ export const StylePanel: React.FC<StylePanelProps> = ({
   // 所选元素的类型
   const hasTextElement = selectedElements.some((el) => el.type === 'text');
   const hasMultipleElements = selectedElements.length > 1;
+  const single = selectedElements.length === 1 ? selectedElements[0] : null;
+  const locked = selectedElements.some(element => element.locked);
+  const degrees = single ? Math.round((single.angle || 0) * 180 / Math.PI) : 0;
+  const rotate = (value: number) => {
+    if (!single || !Number.isFinite(value)) return;
+    const angle = ((value % 360 + 360) % 360) * Math.PI / 180;
+    if (angle === single.angle) return;
+    startRecordingHistory();
+    updateElement(single.id, {angle});
+    stopRecordingHistory();
+  };
+  const toggleLock = () => {
+    startRecordingHistory();
+    for (const element of selectedElements) {
+      if (Boolean(element.locked) === locked) updateElement(element.id, {locked: !locked});
+    }
+    stopRecordingHistory();
+  };
 
   // 获取共同样式属性
   const commonStyle = getCommonStyle(selectedElements);
@@ -164,7 +183,35 @@ export const StylePanel: React.FC<StylePanelProps> = ({
       aria-label="样式设置"
       style={{ left: position.x, top: position.y }}
     >
-      {commonStyle && (
+      <div className="style-transform-row">
+        {single && !locked && !isBoundArrow(single) && <>
+          <label className="style-angle">旋转
+            <input key={`${single.id}:${single.angle}`} type="number" aria-label="旋转角度" defaultValue={degrees}
+              onBlur={event => {
+                const input = event.currentTarget;
+                if (input.value && input.valueAsNumber !== degrees) rotate(input.valueAsNumber);
+                input.value = String(degrees);
+              }}
+              onKeyDown={event => {
+                if (event.key === 'Escape') event.currentTarget.value = String(degrees);
+                if (event.key === 'Enter' || event.key === 'Escape') event.currentTarget.blur();
+              }} />°
+          </label>
+          <button type="button" aria-label="顺时针旋转 90°" title="顺时针旋转 90°" onClick={() => rotate(degrees + 90)}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M20 10a8 8 0 1 0-1 6M20 4v6h-6" />
+            </svg>
+          </button>
+        </>}
+        <button type="button" className="style-lock" aria-label={locked ? '解锁' : '锁定'} onClick={toggleLock}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+            <rect x="4.5" y="10" width="15" height="11" rx="2" />
+            <path d={locked ? 'M7 10V7a5 5 0 0 1 10 0v3' : 'M7 10V7a5 5 0 0 1 10 0'} />
+          </svg>
+          {locked ? '解锁' : '锁定'}
+        </button>
+      </div>
+      {commonStyle && !locked && (
         <>
           <ColorSection
             strokeColor={commonStyle.strokeColor}

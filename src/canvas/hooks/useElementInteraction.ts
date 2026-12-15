@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { polylineGeometry, rotateVector } from '../core/geometry';
 import { ResizeHandle } from '../Renderer';
 import type { NonDeletedExcalidrawElement, PointerCoords } from '../types';
 import type {
@@ -27,6 +28,22 @@ export const computeResize = (
     info;
   const deltaX = sceneX - originalMouseX;
   const deltaY = sceneY - originalMouseY;
+  if (originalElement.angle) {
+    const angle = originalElement.angle;
+    const local = rotateVector(deltaX, deltaY, -angle);
+    const flat = { ...originalElement, angle: 0 };
+    const resized = computeResize(
+      { ...info, originalElement: flat, element: flat },
+      originalMouseX + local.x,
+      originalMouseY + local.y,
+    );
+    const offsetX = resized.x - flat.x + (resized.width - flat.width) / 2;
+    const offsetY = resized.y - flat.y + (resized.height - flat.height) / 2;
+    const world = rotateVector(offsetX, offsetY, angle);
+    resized.x += world.x - offsetX;
+    resized.y += world.y - offsetY;
+    return resized;
+  }
   const MIN = 10;
   let newX = element.x;
   let newY = element.y;
@@ -41,33 +58,20 @@ export const computeResize = (
             [0, 0],
             [originalElement.width, originalElement.height],
           ] as Array<[number, number]>);
-    const origStart: [number, number] = [
-      originalElement.x + origPts[0][0],
-      originalElement.y + origPts[0][1],
-    ];
-    const origEnd: [number, number] = [
-      originalElement.x + origPts[origPts.length - 1][0],
-      originalElement.y + origPts[origPts.length - 1][1],
-    ];
-    const nextStart: [number, number] =
-      handle === ResizeHandle.Start
-        ? [origStart[0] + deltaX, origStart[1] + deltaY]
-        : origStart;
-    const nextEnd: [number, number] =
-      handle === ResizeHandle.End
-        ? [origEnd[0] + deltaX, origEnd[1] + deltaY]
-        : origEnd;
-    const minX = Math.min(nextStart[0], nextEnd[0]);
-    const minY = Math.min(nextStart[1], nextEnd[1]);
+    const first = origPts[0];
+    const last = origPts[origPts.length - 1];
+    const closed = element.type === 'line' && origPts.length >= 4 && first[0] === last[0] && first[1] === last[1];
+    const vertices = element.type === 'arrow' ? [first, last] : origPts;
+    const path = vertices.map(([left, top], index) => {
+      const moveStart = index === 0 && (closed || handle === ResizeHandle.Start);
+      const moveEnd = index === vertices.length - 1 && (closed || handle === ResizeHandle.End);
+      return moveStart || moveEnd ? { x: left + deltaX, y: top + deltaY } : { x: left, y: top };
+    });
+    const bounds = polylineGeometry(path);
     return {
-      x: minX,
-      y: minY,
-      width: Math.abs(nextEnd[0] - nextStart[0]),
-      height: Math.abs(nextEnd[1] - nextStart[1]),
-      points: [
-        [nextStart[0] - minX, nextStart[1] - minY],
-        [nextEnd[0] - minX, nextEnd[1] - minY],
-      ],
+      ...bounds,
+      x: originalElement.x + bounds.x,
+      y: originalElement.y + bounds.y,
       startBinding: undefined,
       endBinding: undefined,
     };
