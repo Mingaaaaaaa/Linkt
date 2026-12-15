@@ -10,14 +10,15 @@ import {
   it,
   vi,
 } from 'vitest';
-import type { AIDialog as AIDialogComponent } from '../src/canvas/components/AIDialog';
+import type Sidebar from '../src/canvas/components/ai/chat/ChatSidebar';
 import type * as ConfigModule from '../src/canvas/components/ai/config';
+import type { FramePlaybackController } from '../src/canvas/components/ai/frame';
 import type { ModelSettings as ModelSettingsComponent } from '../src/canvas/components/ai/ModelSettings';
 
 /**
  * 多 API 提供商的界面约定：
  * - 设置里管理提供商列表，不选模型；填好 Key 后自动拉取并显示模型数量
- * - AI 对话框的模型下拉按提供商分组，可搜索，找不到时可手动填写
+ * - AI 侧栏的模型下拉按提供商分组，可搜索，找不到时可手动填写
  */
 
 const flush = async (ms = 20) => {
@@ -34,13 +35,15 @@ const jsonResponse = (body: unknown, status = 200) =>
  * 被测界面必须直接导入 @testing-library/react 的 act（与渲染同一个 React 实例），
  * 否则 React 会认为它们不在同一次渲染里，异步状态更新不会体现在 DOM 上。
  */
-let AIDialog: typeof AIDialogComponent;
+let ChatSidebar: typeof Sidebar;
 let ModelSettings: typeof ModelSettingsComponent;
 let config: typeof ConfigModule;
 
 const freshModules = async () => {
   vi.resetModules();
-  ({ AIDialog } = await import('../src/canvas/components/AIDialog'));
+  ({ default: ChatSidebar } = await import(
+    '../src/canvas/components/ai/chat/ChatSidebar'
+  ));
   ({ ModelSettings } = await import(
     '../src/canvas/components/ai/ModelSettings'
   ));
@@ -154,6 +157,16 @@ describe('设置：API 提供商列表', () => {
     expect(fetchMock).toHaveBeenCalled();
     expect(el.textContent).toContain('共 2 个模型可用');
 
+    const test = vi
+      .spyOn(config, 'testConnection')
+      .mockResolvedValue({ ok: true });
+    await clickText(el, '测试连接');
+    expect(test).toHaveBeenCalledOnce();
+    expect(el.querySelector('.lk-provider-form')?.textContent).toContain(
+      '连接成功',
+    );
+    test.mockRestore();
+
     await clickText(el, '添加提供商');
     const item = providerItem(el, 'DeepSeek');
     expect(item).not.toBeNull();
@@ -234,24 +247,31 @@ describe('设置：API 提供商列表', () => {
   });
 });
 
-describe('AI 对话框：按提供商分组的模型下拉', () => {
-  const dummyService = { addElement: () => undefined };
+describe('AI 侧栏：按提供商分组的模型下拉', () => {
+  const sidebar = (onSettings = vi.fn()) =>
+    render(
+      <ChatSidebar
+        boardId="test"
+        open
+        configuring={false}
+        playback={{ state: { status: 'idle' } } as FramePlaybackController}
+        onSettings={onSettings}
+        onClose={vi.fn()}
+        onResize={vi.fn()}
+      />,
+    );
 
   it('未配置时引导去设置', async () => {
     const onOpen = vi.fn();
-    const el = await render(
-      <AIDialog
-        open
-        onClose={() => undefined}
-        collaborationSession={null}
-        collaborationService={dummyService}
-        onOpenModelSettings={onOpen}
-      />,
-    );
-    expect(el.textContent).toContain('尚未配置 API 提供商');
-    expect(el.textContent).toContain('画完后自动微调');
-    await clickText(el, '去配置');
+    const el = await sidebar(onOpen);
+    await clickText(el, '配置模型');
     expect(onOpen).toHaveBeenCalled();
+    await act(async () =>
+      el.querySelector<HTMLButtonElement>('[aria-label="对话设置"]')?.click(),
+    );
+    const settings = el.querySelector('.lk-chat-options');
+    expect(settings?.textContent).toContain('自动微调上限');
+    expect(settings?.querySelectorAll('button')).toHaveLength(1);
   });
 
   it('下拉按提供商分组列出模型；搜索筛选；找不到可自定义并记住', async () => {
@@ -279,18 +299,10 @@ describe('AI 对话框：按提供商分组的模型下拉', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
 
-    const el = await render(
-      <AIDialog
-        open
-        onClose={() => undefined}
-        collaborationSession={null}
-        collaborationService={dummyService}
-        onOpenModelSettings={onOpen}
-      />,
-    );
+    const el = await sidebar(onOpen);
 
     const trigger = el.querySelector<HTMLButtonElement>(
-      '.lk-ai-model-picker .lk-select2-trigger',
+      '.lk-chat-model .lk-select2-trigger',
     );
     expect(trigger).not.toBeNull();
     // 默认选中默认提供商的记忆 / 首个模型
@@ -331,6 +343,12 @@ describe('AI 对话框：按提供商分组的模型下拉', () => {
         (n) => n.textContent,
       ),
     ).toEqual(['DeepSeek']);
+    const popup = document.querySelector('.lk-chat-model-popup');
+    if (!popup) throw new Error('模型列表未打开');
+    await clickText(popup, '模型设置');
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('.lk-chat-model-popup')).toBeNull();
+    expect(config.getSavedSelection()).toBeNull();
   });
 
   it('搜不到时允许手动填写自定义模型名，并记为当前选择', async () => {
@@ -344,18 +362,10 @@ describe('AI 对话框：按提供商分组的模型下拉', () => {
       ['known-model'],
       Date.now(),
     );
-    const el = await render(
-      <AIDialog
-        open
-        onClose={() => undefined}
-        collaborationSession={null}
-        collaborationService={dummyService}
-        onOpenModelSettings={() => undefined}
-      />,
-    );
+    const el = await sidebar();
 
     const trigger = el.querySelector<HTMLButtonElement>(
-      '.lk-ai-model-picker .lk-select2-trigger',
+      '.lk-chat-model .lk-select2-trigger',
     ) as HTMLButtonElement;
     await act(async () => {
       trigger.click();
@@ -390,17 +400,9 @@ describe('AI 对话框：按提供商分组的模型下拉', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
 
-    const el = await render(
-      <AIDialog
-        open
-        onClose={() => undefined}
-        collaborationSession={null}
-        collaborationService={dummyService}
-        onOpenModelSettings={() => undefined}
-      />,
-    );
+    const el = await sidebar();
     const trigger = el.querySelector<HTMLButtonElement>(
-      '.lk-ai-model-picker .lk-select2-trigger',
+      '.lk-chat-model .lk-select2-trigger',
     ) as HTMLButtonElement;
     await act(async () => {
       trigger.click();
