@@ -52,6 +52,14 @@ import {
   type VoiceConfig,
   type VoiceEngineContext,
 } from '../src/voice';
+import { cloudConfigOf, localConfigOf } from '../src/voice/engines';
+
+it('云端使用用户选中的语言，不沿用旧配置的中文', () => {
+  expect(cloudConfigOf({ ...DEFAULT_VOICE_CONFIG, language: 'ja-JP' }).language).toBe('ja');
+  expect(cloudConfigOf({ ...DEFAULT_VOICE_CONFIG, language: 'auto' }).language).toBe('');
+  expect(localConfigOf({ ...DEFAULT_VOICE_CONFIG, language: 'auto' }).language).toBe('');
+});
+import { createDownloadProgressTracker } from '../src/voice/engines/localWhisper';
 
 /**
  * 语音输入模块测试。
@@ -439,7 +447,15 @@ describe('引擎可用性检测', () => {
     expect(engineNote(result)).toContain('CORS');
   });
 
-  it('本地 Whisper：modelReady 为 false 时标注「首次使用需下载模型（约 75MB）」', () => {
+  it('默认 Small 不按 Tiny 的体积提前报完成', () => {
+    const track = createDownloadProgressTracker();
+    expect(track({ file: 'model', loaded: 43_622_127 })?.ratio).toBeLessThan(0.2);
+    expect(track({ file: 'model', loaded: 240.2 * 1024 * 1024 })?.ratio).toBeGreaterThan(0.98);
+    const tiny = createDownloadProgressTracker(42 * 1024 * 1024);
+    expect(tiny({ file: 'model', loaded: 43_622_127 })?.ratio).toBeGreaterThan(0.98);
+  });
+
+  it('本地 Whisper：未下载时标注模型大小', () => {
     const result = checkEngine(
       'local',
       { ...DEFAULT_VOICE_CONFIG, engineId: 'local' },
@@ -451,7 +467,71 @@ describe('引擎可用性检测', () => {
     );
     expect(result.state).toBe('not-ready');
     expect(result.note).toBe(LOCAL_MODEL_NOTE);
-    expect(result.note).toContain('75MB');
+    expect(result.note).toContain('241MB');
+  });
+
+  it('本地模型未下载时不请求麦克风或静默开始下载', async () => {
+    const getUserMedia = vi.fn(async () => makeStream().stream);
+    const engine = createLocalWhisperEngine(makeContext({ getUserMedia }));
+    await expect(
+      engine.start(DEFAULT_VOICE_CONFIG.local, {}),
+    ).rejects.toMatchObject({ message: expect.stringContaining('下载') });
+    expect(getUserMedia).not.toHaveBeenCalled();
+  });
+
+  it('本地 Whisper 使用所选语言', () => {
+    expect(
+      localConfigOf({ ...DEFAULT_VOICE_CONFIG, language: 'ja-JP' }).language,
+    ).toBe('ja');
+  });
+
+  it('同一模型的并发下载只发布一次初始状态', async () => {
+    const events: string[] = [];
+    const unsubscribe = localWhisperStore.subscribe((state) =>
+      events.push(state.message),
+    );
+    await Promise.allSettled([
+      prepareLocalModel(DEFAULT_VOICE_CONFIG.local),
+      prepareLocalModel(DEFAULT_VOICE_CONFIG.local),
+    ]);
+    unsubscribe();
+    expect(
+      events.filter((message) => message.includes('正在加载本地推理引擎')),
+    ).toHaveLength(1);
+    expect(
+      events.filter((message) => message === localWhisperStore.state.message),
+    ).toHaveLength(1);
+  });
+
+  it('无进度超时释放下载任务，切换下载源不能继承旧任务', async () => {
+    vi.useFakeTimers();
+    const network = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(() => new Promise<Response>(() => {}));
+    try {
+      const loading = prepareLocalModel(DEFAULT_VOICE_CONFIG.local);
+      const other = {
+        ...DEFAULT_VOICE_CONFIG.local,
+        modelURL: 'https://example.org/',
+      };
+      await expect(prepareLocalModel(other)).rejects.toMatchObject({
+        message: expect.stringContaining('另一份'),
+      });
+      const timeout = expect(loading).rejects.toMatchObject({
+        code: 'network',
+      });
+      await vi.advanceTimersByTimeAsync(60000);
+      await timeout;
+      expect(localWhisperStore.state.status).toBe('error');
+      const retry = expect(prepareLocalModel(other)).rejects.toMatchObject({
+        code: 'network',
+      });
+      expect(localWhisperStore.state.status).toBe('downloading');
+      await vi.advanceTimersByTimeAsync(60000);
+      await retry;
+    } finally {
+      network.mockRestore();
+    }
   });
 
   it('本地 Whisper：prepareLocalModel 先进入 downloading 并被订阅者感知', async () => {
@@ -547,7 +627,7 @@ describe('配置持久化', () => {
       }),
     );
     const config = getVoiceConfig();
-    expect(config.engineId).toBe('browser');
+    expect(config.engineId).toBe('local');
     expect(config.mode).toBe('toggle');
     expect(config.language).toBe('zh-CN');
     expect(config.maxDurationMs).toBe(1_000);
@@ -899,13 +979,14 @@ describe('云端 Whisper 引擎', () => {
 
 /* ------------------------------------------------------------------ hook：完整交互 */
 
+const browserConfig: VoiceConfig = { ...DEFAULT_VOICE_CONFIG, engineId: 'browser' };
 describe('useVoiceInput（点按切换模式）', () => {
   it('点一下开始录音，再点一下停止；结果通过 onTranscript 交给输入框', async () => {
     const onTranscript = vi.fn();
     const context = makeContext({
       getUserMedia: vi.fn(async () => makeStream().stream),
     });
-    const harness = await renderVoice(DEFAULT_VOICE_CONFIG, context, {
+    const harness = await renderVoice(browserConfig, context, {
       onTranscript,
     });
     expect(harness.voice.availability.ok).toBe(true);
@@ -964,7 +1045,7 @@ describe('useVoiceInput（点按切换模式）', () => {
     const context = makeContext({
       getUserMedia: vi.fn(async () => makeStream().stream),
     });
-    const harness = await renderVoice(DEFAULT_VOICE_CONFIG, context, {
+    const harness = await renderVoice(browserConfig, context, {
       onTranscript,
     });
     await act(async () => {
@@ -980,6 +1061,57 @@ describe('useVoiceInput（点按切换模式）', () => {
     expect(recognition?.onresult).toBeNull();
     recognition?.onend?.();
     expect(onTranscript).not.toHaveBeenCalled();
+  });
+
+  it('原生识别自行结束时交付结果并退出录音', async () => {
+    const onTranscript = vi.fn();
+    const harness = await renderVoice(browserConfig, makeContext(), {
+      onTranscript,
+    });
+    await act(async () => harness.voice.start());
+    const recognition = MockSpeechRecognition.instances.at(-1);
+    await act(async () => {
+      recognition?.emit('', '蓝色');
+      recognition?.emit('的圆形', '蓝色');
+      recognition?.onend?.();
+    });
+    expect(harness.voice.status).toBe('idle');
+    expect(onTranscript).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ text: '蓝色的圆形' }),
+    );
+  });
+
+  it('原生识别启动前结束时不再等待权限', async () => {
+    class EarlyEnd extends MockSpeechRecognition {
+      start() {
+        this.onend?.();
+      }
+    }
+    const harness = await renderVoice(
+      browserConfig,
+      makeContext({ getSpeechRecognition: () => EarlyEnd as never }),
+    );
+    await act(async () => harness.voice.start());
+    expect(harness.voice.status).toBe('idle');
+    expect(harness.voice.error?.code).toBe('recognition');
+  });
+
+  it('原生识别停止后没有回调时可恢复', async () => {
+    vi.useFakeTimers();
+    const harness = await renderVoice(browserConfig, makeContext());
+    await act(async () => harness.voice.start());
+    const recognition = MockSpeechRecognition.instances.at(-1);
+    if (!recognition) throw new Error('未启动');
+    recognition.stop = vi.fn();
+    await act(async () => {
+      void harness.voice.stop();
+    });
+    await act(async () =>
+      vi.advanceTimersByTimeAsync(30000).then(() => undefined),
+    );
+    expect(harness.voice.status).toBe('idle');
+    expect(harness.voice.error?.message).toContain('超时');
+    expect(recognition.onend).toBeNull();
   });
 
   it('取消不产生文本', async () => {
@@ -1005,7 +1137,7 @@ describe('useVoiceInput（点按切换模式）', () => {
 
 describe('useVoiceInput（按住说话模式）', () => {
   const holdConfig = normalizeVoiceConfig({
-    ...DEFAULT_VOICE_CONFIG,
+    ...browserConfig,
     mode: 'hold',
   });
 
@@ -1097,7 +1229,7 @@ describe('useVoiceInput：超时 / 权限 / 不支持', () => {
       getUserMedia: vi.fn(async () => makeStream().stream),
     });
     const harness = await renderVoice(
-      normalizeVoiceConfig({ ...DEFAULT_VOICE_CONFIG, mode: 'hold' }),
+      normalizeVoiceConfig({ ...browserConfig, mode: 'hold' }),
       context,
     );
     await act(async () => {
@@ -1202,7 +1334,7 @@ describe('useVoiceInput：超时 / 权限 / 不支持', () => {
     const onTranscript = vi.fn();
     const { stream } = makeStream();
     const context = makeContext({ getUserMedia: vi.fn(async () => stream) });
-    const first = await renderVoice(DEFAULT_VOICE_CONFIG, context, {
+    const first = await renderVoice(browserConfig, context, {
       onTranscript,
     });
     await act(async () => {
@@ -1253,7 +1385,7 @@ describe('MicButton（点按 / 按住）', () => {
     const context = makeContext({
       getUserMedia: vi.fn(async () => makeStream().stream),
     });
-    const { button } = await renderMic(DEFAULT_VOICE_CONFIG, context);
+    const { button } = await renderMic(browserConfig, context);
     expect(button.getAttribute('aria-label')).toBe('语音输入');
     expect(button.getAttribute('aria-pressed')).toBe('false');
     expect(button.dataset.mode).toBe('toggle');
@@ -1279,7 +1411,7 @@ describe('MicButton（点按 / 按住）', () => {
       getUserMedia: vi.fn(async () => makeStream().stream),
     });
     const { button } = await renderMic(
-      normalizeVoiceConfig({ ...DEFAULT_VOICE_CONFIG, mode: 'hold' }),
+      normalizeVoiceConfig({ ...browserConfig, mode: 'hold' }),
       context,
       { onTranscript },
     );
