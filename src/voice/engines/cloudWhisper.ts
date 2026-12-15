@@ -47,7 +47,7 @@ export const CLOUD_WHISPER_PRESETS: {
   {
     label: 'OpenAI',
     baseURL: 'https://api.openai.com/v1',
-    model: 'whisper-1',
+    model: 'gpt-4o-transcribe',
   },
 ];
 
@@ -62,7 +62,7 @@ export const DEFAULT_CLOUD_CONFIG: CloudWhisperConfig = {
 /** 语音大模型的候选，供设置界面下拉 */
 export const CLOUD_WHISPER_MODELS: Record<string, string[]> = {
   'api.groq.com': ['whisper-large-v3-turbo', 'whisper-large-v3'],
-  'api.openai.com': ['whisper-1', 'gpt-4o-mini-transcribe'],
+  'api.openai.com': ['gpt-4o-transcribe', 'gpt-4o-mini-transcribe', 'whisper-1'],
 };
 
 /** 去掉末尾斜杠与 /audio/transcriptions 后缀，得到接口根地址 */

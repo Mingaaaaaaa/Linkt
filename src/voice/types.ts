@@ -209,8 +209,6 @@ export interface VoiceEngineCallbacks {
   onStart?: () => void;
   /**
    * 引擎在用户 stop() 之外自行结束（如浏览器识别自己触发 onend、系统打断）。
-   * 此时不会有识别结果；交互层据此把界面从「录音中」切回空闲。
-   * 注意：不要在这里调用其他状态更新，只在 hook 的 onEnd 分支里做。
    */
   onEnd?: () => void;
 }

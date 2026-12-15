@@ -36,7 +36,7 @@ export const VOICE_ENGINE_LABELS: Record<
   },
   local: {
     label: '本地离线 Whisper',
-    description: '浏览器本地离线运行，音频不出本机（首次需下载约 75MB）',
+    description: '音频不出本机，首次需下载模型和运行库',
   },
 };
 
@@ -56,7 +56,7 @@ export const createVoiceEngine = (
 
 /** Whisper 只认语言代码（zh），把 zh-CN 截成 zh */
 export const toWhisperLanguage = (language: string): string =>
-  language.trim().split(/[-_]/)[0] ?? '';
+  language === 'auto' ? '' : language.trim().split(/[-_]/)[0] ?? '';
 
 /** 浏览器原生识别的配置段 */
 export const browserConfigOf = (
@@ -66,12 +66,13 @@ export const browserConfigOf = (
 /** 云端 Whisper 的配置段（语言统一成两字母代码） */
 export const cloudConfigOf = (config: VoiceConfig): CloudWhisperConfig => ({
   ...config.cloud,
-  language: config.cloud.language || toWhisperLanguage(config.language),
+  language: toWhisperLanguage(config.language),
 });
 
 /** 本地 whisper.cpp 的配置段 */
 export const localConfigOf = (config: VoiceConfig): LocalWhisperConfig => ({
   ...config.local,
+  language: toWhisperLanguage(config.language),
 });
 
 /**

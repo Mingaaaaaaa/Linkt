@@ -1,15 +1,17 @@
 import type React from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Select } from '../../../ui/Select';
 import { toast } from '../../../ui/Toast';
 import {
   CLOUD_WHISPER_PRESETS,
+  CLOUD_WHISPER_MODELS,
   checkAllEngines,
   VOICE_ENGINE_IDS,
   VOICE_ENGINE_LABELS,
 } from '../../../voice';
 import {
   LOCAL_WHISPER_MIRRORS,
+  LOCAL_MODELS,
   localWhisperStore,
   prepareLocalModel,
 } from '../../../voice/engines/localWhisper';
@@ -77,7 +79,7 @@ const matchMirrorPreset = (rawUrl: string) => {
 export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
   const [config, setConfig] = useState<VoiceConfig>(getVoiceConfig);
   const [localStatus, setLocalStatus] = useState(localWhisperStore.state);
-  const [preparing, setPreparing] = useState(false);
+  const preparing = localStatus.status === 'downloading';
   const [testText, setTestText] = useState('');
   const [customMirror, setCustomMirror] = useState(
     () => !matchMirrorPreset(getVoiceConfig().local.modelURL),
@@ -98,46 +100,64 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
     return unsubscribe;
   }, []);
 
-  // 只在影响可用性的字段变化时重新检测，避免每次输入都重建引擎对象
-  const availability = useMemo(() => checkAllEngines(config), [config]);
+  const availability = checkAllEngines(config);
 
   const update = (next: Partial<VoiceConfig>) => {
-    const merged = { ...config, ...next };
+    const merged = { ...getVoiceConfig(), ...next };
     setConfig(merged);
     saveVoiceConfig(merged);
     onChange?.(merged);
   };
 
-  const updateCloud = (patch: Partial<VoiceConfig['cloud']>) =>
-    update({ cloud: { ...config.cloud, ...patch } });
+  const preset = CLOUD_WHISPER_PRESETS.find(item => item.baseURL === config.cloud.baseURL);
+  const models = preset ? CLOUD_WHISPER_MODELS[new URL(preset.baseURL).hostname] : [];
+  const updateCloud = (patch: Partial<VoiceConfig['cloud']>) => {
+    const changed = patch.baseURL !== undefined && patch.baseURL !== config.cloud.baseURL;
+    update({ cloud: { ...config.cloud, ...patch, ...(changed && { apiKey: '' }) } });
+  };
 
   const updateLocal = (patch: Partial<LocalWhisperConfig>) => {
     if (
-      patch.modelURL !== undefined &&
-      localWhisperStore.state.status === 'error'
+      (patch.modelURL !== undefined && patch.modelURL !== config.local.modelURL) ||
+      (patch.modelId !== undefined && patch.modelId !== config.local.modelId)
     ) {
       localWhisperStore.reset();
+      update({
+        local: {
+          ...config.local,
+          ...patch,
+          downloadAccepted: false,
+          modelReady: false,
+        },
+      });
+      return;
     }
     update({ local: { ...config.local, ...patch } });
   };
 
   const handlePrepare = async () => {
-    setPreparing(true);
+    voiceTest.cancel();
     updateLocal({ downloadAccepted: true });
     try {
       await prepareLocalModel({ ...config.local, downloadAccepted: true });
-      toast.success('本地模型已就绪，之后可以离线使用');
-      updateLocal({ modelReady: true });
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : '模型下载失败');
-    } finally {
-      setPreparing(false);
+      const { local } = getVoiceConfig();
+      if (
+        local.modelId === config.local.modelId &&
+        local.modelURL === config.local.modelURL.trim()
+      )
+        update({ local: { ...local, modelReady: true } });
+    } catch {
+      return;
     }
   };
 
   const activeHint = availability.find(
     (item) => item.engineId === config.engineId,
   );
+  const loadingLocal = config.engineId === 'local' && preparing;
+  const testDisabled =
+    voiceTest.isProcessing ||
+    (!voiceTest.isRecording && activeHint?.state !== 'available');
 
   return (
     <div className="lk-voice-settings">
@@ -162,7 +182,7 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
                 type="button"
                 aria-pressed={selected}
                 className={`lk-voice-engine ${selected ? 'is-selected' : ''}`}
-                onClick={() => update({ engineId: id })}
+                onClick={() => update({ engineId: id, ...(id === 'browser' && config.language === 'auto' && { language: DEFAULT_VOICE_CONFIG.language }) })}
               >
                 <span className="lk-voice-engine-head">
                   <span className="lk-voice-engine-name">{meta.label}</span>
@@ -239,16 +259,24 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
             />
           </label>
 
-          <label className="lk-voice-field">
+          <div className="lk-voice-field">
             <span className="lk-voice-label">模型</span>
-            <input
+            {models.length > 0 && <Select
+              aria-label="云端语音模型"
+              value={models.includes(config.cloud.model) ? config.cloud.model : ''}
+              options={[...models.map(value => ({ value, label: value })), { value: '', label: '自定义模型' }]}
+              onChange={model => updateCloud({ model })}
+              searchable={false}
+            />}
+            {!models.includes(config.cloud.model) && <input
+              aria-label="自定义语音模型"
               className="lk-input"
               value={config.cloud.model}
               onChange={(e) => updateCloud({ model: e.target.value })}
               placeholder="whisper-large-v3-turbo"
               spellCheck={false}
-            />
-          </label>
+            />}
+          </div>
 
           <p className="lk-hint">
             Key 仅保存在本机浏览器；若第三方接口受 CORS 限制，可改用本地离线
@@ -260,6 +288,17 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
       {/* 本地模型 */}
       {config.engineId === 'local' ? (
         <div className="lk-voice-panel">
+          <div className="lk-voice-field">
+            <span className="lk-voice-label">离线模型</span>
+            <Select
+              aria-label="离线模型"
+              disabled={preparing}
+              searchable={false}
+              value={config.local.modelId}
+              options={LOCAL_MODELS.map(model => ({ value: model.id, label: `${model.name} · 约 ${model.sizeMB}MB` }))}
+              onChange={modelId => updateLocal({ modelId })}
+            />
+          </div>
           <div className="lk-voice-field">
             <span className="lk-voice-label">下载源</span>
             <div
@@ -276,6 +315,7 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
                     type="button"
                     className={`lk-voice-source-card ${active ? 'is-selected' : ''}`}
                     aria-pressed={active}
+                    disabled={preparing}
                     onClick={() => {
                       setCustomMirror(false);
                       updateLocal({ modelURL: mirror.url });
@@ -292,6 +332,7 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
                 type="button"
                 className={`lk-voice-source-card ${customMirror ? 'is-selected' : ''}`}
                 aria-pressed={customMirror}
+                disabled={preparing}
                 onClick={() => {
                   setCustomMirror(true);
                   if (matchMirrorPreset(config.local.modelURL)) {
@@ -311,6 +352,7 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
               <input
                 className="lk-input"
                 value={config.local.modelURL}
+                disabled={preparing}
                 onChange={(e) => updateLocal({ modelURL: e.target.value })}
                 placeholder="https://your-mirror.example.com/models/"
                 spellCheck={false}
@@ -318,9 +360,11 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
             </label>
           ) : null}
 
-          {localStatus.status === 'ready' ? (
+          {activeHint?.state === 'available' ? (
             <div className="lk-alert lk-alert-success">
-              本地模型已就绪，可以离线识别。
+              {localStatus.status === 'ready'
+                ? '本地模型已就绪，可以离线识别。'
+                : '已下载，首次识别时会加载模型。'}
             </div>
           ) : (
             <>
@@ -339,17 +383,18 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
                   type="button"
                   className="lk-btn lk-btn-primary lk-btn-sm"
                   onClick={handlePrepare}
-                  disabled={preparing || localStatus.status === 'downloading'}
+                  disabled={
+                    preparing || (customMirror && !config.local.modelURL.trim())
+                  }
                 >
-                  {preparing || localStatus.status === 'downloading'
-                    ? '下载中…'
-                    : '下载模型'}
+                  {preparing ? '下载中…' : '下载模型'}
                 </button>
-                {localStatus.message ? (
+                {preparing ? (
                   <span className="lk-hint">{localStatus.message}</span>
                 ) : null}
               </div>
-              {localStatus.status === 'error' ? (
+              {localStatus.status === 'error' &&
+              voiceTest.error?.message !== localStatus.message ? (
                 <div className="lk-alert lk-alert-danger">
                   {localStatus.message}
                 </div>
@@ -379,10 +424,7 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
           <span className="lk-voice-label">识别语言</span>
           <Select
             value={config.language}
-            options={VOICE_LANGUAGES.map((lang) => ({
-              value: lang.value,
-              label: lang.label,
-            }))}
+            options={VOICE_LANGUAGES.filter(lang => config.engineId !== 'browser' || lang.value !== 'auto')}
             searchable={false}
             aria-label="识别语言"
             onChange={(next) => update({ language: next })}
@@ -416,15 +458,17 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
                   ? `录音中 ${(voiceTest.elapsedMs / 1000).toFixed(1)}s`
                   : voiceTest.isProcessing
                     ? '正在识别…'
-                    : activeHint?.state === 'not-configured'
-                      ? '待配置'
-                      : activeHint?.state === 'not-ready'
-                        ? '需先下载模型'
-                        : activeHint?.state === 'unavailable'
-                          ? '不可用'
-                          : config.engineId === 'browser'
-                            ? '待测试'
-                            : '已就绪'}
+                    : loadingLocal
+                      ? '下载中'
+                      : activeHint?.state === 'not-configured'
+                        ? '待配置'
+                        : activeHint?.state === 'not-ready'
+                          ? '需先下载模型'
+                          : activeHint?.state === 'unavailable'
+                            ? '不可用'
+                            : config.engineId === 'browser'
+                              ? '待测试'
+                              : '已就绪'}
             </span>
           </div>
           <div className="lk-voice-test-actions">
@@ -437,7 +481,9 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
                 清空
               </button>
             ) : null}
-            {voiceTest.isRecording ? (
+            {voiceTest.isRecording ||
+            voiceTest.isRequesting ||
+            voiceTest.isProcessing ? (
               <button
                 type="button"
                 className="lk-btn lk-btn-ghost lk-btn-sm"
@@ -452,10 +498,17 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
                 className={`lk-btn lk-btn-sm ${
                   voiceTest.isRecording ? 'lk-btn-danger' : 'lk-btn-primary'
                 }`}
-                onPointerDown={() => void voiceTest.start()}
-                onPointerUp={() => void voiceTest.stop('user')}
+                onPointerDown={(event) => {
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  void voiceTest.start();
+                }}
+                onPointerUp={() =>
+                  voiceTest.isRequesting
+                    ? voiceTest.cancel()
+                    : void voiceTest.stop('user')
+                }
                 onPointerCancel={() => voiceTest.cancel()}
-                disabled={voiceTest.isProcessing}
+                disabled={testDisabled}
               >
                 {voiceTest.isRecording ? '松开结束' : '按住试说'}
               </button>
@@ -466,7 +519,7 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
                   voiceTest.isRecording ? 'lk-btn-danger' : 'lk-btn-primary'
                 }`}
                 onClick={() => void voiceTest.toggle()}
-                disabled={voiceTest.isProcessing || voiceTest.isRequesting}
+                disabled={testDisabled || voiceTest.isRequesting}
               >
                 {voiceTest.isRecording ? '停止并识别' : '开始试说'}
               </button>
@@ -500,7 +553,9 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
       <button
         type="button"
         className="lk-btn lk-btn-ghost lk-btn-sm"
+        disabled={preparing}
         onClick={() => {
+          localWhisperStore.reset();
           setConfig(DEFAULT_VOICE_CONFIG);
           setCustomMirror(false);
           saveVoiceConfig(DEFAULT_VOICE_CONFIG);

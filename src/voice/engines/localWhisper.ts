@@ -20,18 +20,17 @@ import { resolveVoiceContext, stopMediaStream } from './env';
  * 引擎 3：本地 Whisper（Transformers.js + ONNX/WASM，完全离线）
  *
  * 模型与推理库都**按需从 CDN 动态加载**，不打进主包：
- * - 用户第一次真正选择「本地 Whisper」时才下载（约 75MB，浏览器会缓存）
+ * - 用户第一次真正选择「本地 Whisper」时才下载
  * - 下载完成后音频不出本机，无需任何 Key，也不受 CORS / 网络限制
  *
  * 取舍：CDN 依赖意味着首次使用需要联网；换来的是主包体积不变、零后端。
  * 若将来要完全自托管，只需把 TRANSFORMERS_URL / 模型 id 指到自己的地址。
  */
 
-/** 默认模型：Whisper tiny 的多语言量化版，浏览器内可用的最小选择 */
 export const DEFAULT_LOCAL_MODEL = {
-  id: 'Xenova/whisper-tiny',
-  sizeMB: 75,
-  url: 'https://modelscope.cn/models/',
+  id: 'Xenova/whisper-small',
+  sizeMB: 241,
+  url: 'https://huggingface.co/',
 } as const;
 
 /** 预设模型下载源：优先国内可直连且带完整 CORS 的魔搭社区 */
@@ -65,7 +64,13 @@ const TRANSFORMERS_CDN_BASES = [
   'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.5/dist/',
 ] as const;
 
-export const LOCAL_MODEL_NOTE = '首次使用需下载模型（约 75MB）';
+export const LOCAL_MODELS = [
+  { ...DEFAULT_LOCAL_MODEL, name: 'Small · 推荐' },
+  { id: 'Xenova/whisper-tiny', name: 'Tiny · 轻量', sizeMB: 42 },
+];
+const modelSize = (id: string) => LOCAL_MODELS.find(model => model.id === id)?.sizeMB;
+const modelNote = (id: string) => `首次需下载${modelSize(id) ? `约 ${modelSize(id)}MB ` : ''}模型及运行库`;
+export const LOCAL_MODEL_NOTE = modelNote(DEFAULT_LOCAL_MODEL.id);
 
 /**
  * Transformers.js 下载模型时会并发拉取多个文件（config、tokenizer、encoder/decoder ONNX 等）。
@@ -127,10 +132,10 @@ export const createDownloadProgressTracker = (
     let totalBytes = 0;
     let loadedBytes = 0;
     for (const item of files.values()) {
-      if (item.total > 0) {
-        totalBytes += item.total;
-        loadedBytes += Math.min(item.loaded, item.total);
-      }
+      totalBytes += item.total;
+      loadedBytes += item.total
+        ? Math.min(item.loaded, item.total)
+        : item.loaded;
     }
 
     // 用预估模型总大小托底分母，避免先下载完的几百 KB 配置文件把进度提前推到 99%
@@ -211,6 +216,18 @@ type AsrPipeline = (
 /** 缓存的管线实例，避免重复初始化 */
 let pipelinePromise: Promise<AsrPipeline> | null = null;
 let pipelineCacheKey = '';
+
+function pipelineKey(config: LocalWhisperConfig) {
+  return `${config.modelId}::${normalizeMirrorHost(config.modelURL)}`;
+}
+
+const isLocalReady = (config: LocalWhisperConfig) => {
+  const { status } = localWhisperStore.state;
+  if (status === 'downloading') return false;
+  if (pipelineCacheKey === pipelineKey(config) && status !== 'not-downloaded')
+    return status === 'ready';
+  return config.modelReady;
+};
 
 /** 规范化镜像根地址（必须以 / 结尾供 Transformers.js 拼接路径） */
 export const normalizeMirrorHost = (raw?: string): string => {
@@ -310,7 +327,8 @@ const importTransformers = async (): Promise<{
  */
 const loadPipeline = async (
   config: LocalWhisperConfig,
-  onProgress?: (ratio: number, message: string) => void,
+  onProgress: (ratio: number, message: string) => void,
+  signal: AbortSignal,
 ): Promise<AsrPipeline> => {
   const rawModelId = (config.modelId ?? '').trim();
   const modelId =
@@ -318,74 +336,59 @@ const loadPipeline = async (
       ? DEFAULT_LOCAL_MODEL.id
       : rawModelId;
   const remoteHost = normalizeMirrorHost(config.modelURL);
-  const nextKey = `${modelId}::${remoteHost}`;
-  if (pipelinePromise && pipelineCacheKey === nextKey) return pipelinePromise;
+  onProgress(0, '正在加载本地推理引擎…');
+  const { mod, cdnBase } = await importTransformers();
+  signal.throwIfAborted();
 
-  pipelineCacheKey = nextKey;
-  pipelinePromise = (async () => {
-    onProgress?.(0, '正在加载本地推理引擎…');
-    const { mod, cdnBase } = await importTransformers();
-
-    // 单线程 WASM：兼容性最好，不需要 COOP/COEP 跨源隔离头
-    // 并将 wasmPaths 指向已命中的 CDN，避免再次请求超时的 cdn.jsdelivr.net
-    const wasmBackend = mod.env?.backends?.onnx?.wasm;
-    if (wasmBackend) {
-      wasmBackend.numThreads = 1;
-      wasmBackend.wasmPaths = cdnBase;
-    }
-    if (mod.env) {
-      mod.env.allowLocalModels = false;
-      mod.env.remoteHost = remoteHost;
-      mod.env.remotePathTemplate = resolveRemotePathTemplate(remoteHost);
-    }
-
-    onProgress?.(
-      0,
-      `正在下载模型 ${modelId}（约 ${DEFAULT_LOCAL_MODEL.sizeMB}MB）…`,
-    );
-
-    let pipe: AsrPipeline;
-    try {
-      const trackProgress = createDownloadProgressTracker();
-      let lastEmitAt = 0;
-      let lastPct = -1;
-      pipe = await mod.pipeline('automatic-speech-recognition', modelId, {
-        dtype: 'q8',
-        progress_callback: (event: DownloadProgressEvent) => {
-          const next = trackProgress(event);
-          if (!next) return;
-          const pct = Math.round(next.ratio * 100);
-          const now = Date.now();
-          if (
-            pct === lastPct &&
-            event.status !== 'done' &&
-            now - lastEmitAt < 180
-          ) {
-            return;
-          }
-          lastPct = pct;
-          lastEmitAt = now;
-          onProgress?.(next.ratio, next.message);
-        },
-      });
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw createVoiceError(
-        'unknown',
-        `模型下载失败（${remoteHost}）：${detail}。国内网络建议选择上方「ModelScope」后重试。`,
-      );
-    }
-
-    onProgress?.(1, '本地模型已就绪');
-    return pipe;
-  })();
-
-  try {
-    return await pipelinePromise;
-  } catch (error) {
-    pipelinePromise = null; // 失败后允许重试
-    throw error;
+  // 单线程 WASM：兼容性最好，不需要 COOP/COEP 跨源隔离头
+  // 并将 wasmPaths 指向已命中的 CDN，避免再次请求超时的 cdn.jsdelivr.net
+  const wasmBackend = mod.env?.backends?.onnx?.wasm;
+  if (wasmBackend) {
+    wasmBackend.numThreads = 1;
+    wasmBackend.wasmPaths = cdnBase;
   }
+  if (mod.env) {
+    mod.env.allowLocalModels = false;
+    mod.env.remoteHost = remoteHost;
+    mod.env.remotePathTemplate = resolveRemotePathTemplate(remoteHost);
+  }
+
+  const size = modelSize(modelId);
+  onProgress(0, `正在下载模型 ${modelId}${size ? `（约 ${size}MB）` : ''}…`);
+
+  let pipe: AsrPipeline;
+  try {
+    const trackProgress = createDownloadProgressTracker(size && size * 1024 * 1024);
+    let lastEmitAt = 0;
+    let lastPct = -1;
+    pipe = await mod.pipeline('automatic-speech-recognition', modelId, {
+      dtype: 'q8',
+      progress_callback: (event: DownloadProgressEvent) => {
+        const next = trackProgress(event);
+        if (!next) return;
+        const pct = Math.round(next.ratio * 100);
+        const now = Date.now();
+        if (
+          pct === lastPct &&
+          event.status !== 'done' &&
+          now - lastEmitAt < 180
+        ) {
+          return;
+        }
+        lastPct = pct;
+        lastEmitAt = now;
+        onProgress(next.ratio, next.message);
+      },
+    });
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw createVoiceError(
+      'unknown',
+      `模型下载失败：${detail}。请重试或切换下载源。`,
+    );
+  }
+
+  return pipe;
 };
 
 /** 把任意采样率的音频解码并重采样为 16kHz 单声道 Float32（Whisper 的输入格式） */
@@ -423,36 +426,69 @@ const decodeTo16kMono = async (audio: Blob): Promise<Float32Array> => {
  * 下载并初始化本地模型（供设置界面在用户同意后调用）。
  * 进度写入 localWhisperStore，组件可直接订阅。
  */
+const getPipeline = (config: LocalWhisperConfig): Promise<AsrPipeline> => {
+  const key = pipelineKey(config);
+  if (
+    pipelinePromise &&
+    pipelineCacheKey === key &&
+    localWhisperStore.state.status !== 'not-downloaded'
+  )
+    return pipelinePromise;
+  if (localWhisperStore.state.status === 'downloading')
+    return Promise.reject(
+      createVoiceError('unknown', '另一份模型正在下载，请稍后重试。'),
+    );
+  pipelineCacheKey = key;
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  const task = new Promise<AsrPipeline>((resolve, reject) => {
+    const report = (progress: number, message: string) => {
+      if (controller.signal.aborted) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(
+          createVoiceError(
+            'network',
+            '加载本地模型连续 60 秒没有进度，请重试或切换下载源。',
+          ),
+        );
+      }, 60000);
+      localWhisperStore.set({ status: 'downloading', progress, message });
+    };
+    loadPipeline(config, report, controller.signal).then(resolve, reject);
+  });
+  pipelinePromise = task
+    .then(
+      (pipe) => {
+        localWhisperStore.set({
+          status: 'ready',
+          progress: 1,
+          message: '本地模型已就绪',
+        });
+        return pipe;
+      },
+      (error: unknown) => {
+        pipelinePromise = null;
+        localWhisperStore.set({
+          status: 'error',
+          progress: 0,
+          message: isVoiceError(error) ? error.message : '本地模型加载失败',
+        });
+        throw error;
+      },
+    )
+    .finally(() => {
+      controller.abort();
+      clearTimeout(timer);
+    });
+  return pipelinePromise;
+};
+
 export const prepareLocalModel = async (
   config: LocalWhisperConfig,
 ): Promise<void> => {
-  if (localWhisperStore.state.status === 'ready') return;
-  localWhisperStore.set({
-    status: 'downloading',
-    progress: 0,
-    message: `准备下载本地模型 ${config.modelId || DEFAULT_LOCAL_MODEL.id}（约 ${DEFAULT_LOCAL_MODEL.sizeMB}MB）…`,
-  });
-  try {
-    await loadPipeline(config, (ratio, message) =>
-      localWhisperStore.set({
-        status: 'downloading',
-        progress: ratio,
-        message,
-      }),
-    );
-    localWhisperStore.set({
-      status: 'ready',
-      progress: 1,
-      message: '本地模型已就绪',
-    });
-  } catch (error) {
-    localWhisperStore.set({
-      status: 'error',
-      progress: 0,
-      message: isVoiceError(error) ? error.message : '本地模型加载失败',
-    });
-    throw error;
-  }
+  await getPipeline(config);
 };
 
 /**
@@ -475,10 +511,9 @@ export const transcribeLocally = async (
       : createVoiceError('unknown', '音频解码失败，请重试');
   }
 
-  const pipe = await loadPipeline(config);
+  const pipe = await getPipeline(config);
   const result = await pipe(samples, {
-    // 中文优先；模型是多语言版，指定语言能显著减少错认
-    language: config.language || 'chinese',
+    ...(config.language && { language: config.language }),
     task: 'transcribe',
   });
 
@@ -566,16 +601,14 @@ class LocalWhisperEngine implements VoiceEngine<'local'> {
         reason: '当前浏览器不支持 MediaRecorder，无法录制音频',
       };
     }
-    const ready =
-      config.modelReady || localWhisperStore.state.status === 'ready';
-    if (!ready) {
+    if (!isLocalReady(config)) {
       return {
         engineId: this.id,
         ok: true,
         state: 'not-ready' as const,
         interim: false,
-        reason: `本地识别完全离线、音频不离开设备。${LOCAL_MODEL_NOTE}`,
-        note: LOCAL_MODEL_NOTE,
+        reason: `本地识别完全离线、音频不离开设备。${modelNote(config.modelId)}`,
+        note: modelNote(config.modelId),
       };
     }
     return {
@@ -588,6 +621,12 @@ class LocalWhisperEngine implements VoiceEngine<'local'> {
   }
 
   async start(config: LocalWhisperConfig, callbacks: VoiceEngineCallbacks) {
+    if (!isLocalReady(config)) {
+      throw createVoiceError(
+        'engine-not-configured',
+        '请先在语音输入设置中下载本地模型。',
+      );
+    }
     // 上一次还没结束就先放弃
     this.abortCurrent();
     const env = resolveVoiceContext(this.context);

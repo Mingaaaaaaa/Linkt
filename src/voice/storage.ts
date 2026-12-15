@@ -1,3 +1,4 @@
+import { DEFAULT_LOCAL_MODEL } from './engines/localWhisper';
 import type {
   CloudWhisperConfig,
   LocalWhisperConfig,
@@ -35,18 +36,18 @@ export const VOICE_LANGUAGES: { value: string; label: string }[] = [
   { value: 'en-US', label: 'English' },
   { value: 'ja-JP', label: '日本語' },
   { value: 'ko-KR', label: '한국어' },
+  { value: 'fr-FR', label: 'Français' },
+  { value: 'de-DE', label: 'Deutsch' },
+  { value: 'es-ES', label: 'Español' },
+  { value: 'pt-BR', label: 'Português' },
+  { value: 'it-IT', label: 'Italiano' },
+  { value: 'ru-RU', label: 'Русский' },
+  { value: 'auto', label: '自动检测' },
 ];
 
-/**
- * 默认配置。
- *
- * 默认用浏览器原生识别：开箱即用、无需任何配置。但它依赖浏览器厂商的服务器
- * （Chrome 走 Google，国内常不可用），所以设置界面会显示每个引擎的可用状态，
- * 不可用时给出明确提示，引导用户改选云端或本地。
- */
 export const DEFAULT_VOICE_CONFIG: VoiceConfig = {
   version: VOICE_CONFIG_VERSION,
-  engineId: 'browser',
+  engineId: 'local',
   mode: 'toggle',
   language: 'zh-CN',
   maxDurationMs: DEFAULT_MAX_DURATION,
@@ -57,8 +58,8 @@ export const DEFAULT_VOICE_CONFIG: VoiceConfig = {
     language: 'zh',
   },
   local: {
-    modelId: 'Xenova/whisper-tiny',
-    modelURL: 'https://modelscope.cn/models/',
+    modelId: DEFAULT_LOCAL_MODEL.id,
+    modelURL: DEFAULT_LOCAL_MODEL.url,
     modelReady: false,
     downloadAccepted: false,
   },
@@ -127,8 +128,8 @@ const normalizeLocal = (value: unknown): LocalWhisperConfig => {
     modelURL,
     // 只有在同一份存储里 modelReady 为 true 才算就绪（每次读取时重新确认，
     // 避免缓存被清理后仍显示「已就绪」）
-    modelReady: record.modelReady === true,
-    downloadAccepted: record.downloadAccepted === true,
+    modelReady: rawModelId === modelId && record.modelReady === true,
+    downloadAccepted: rawModelId === modelId && record.downloadAccepted === true,
   };
 };
 
@@ -149,7 +150,7 @@ export const normalizeVoiceConfig = (input: unknown): VoiceConfig => {
       : {}),
     engineId: normalizeEngineId(record.engineId),
     mode: normalizeMode(record.mode),
-    language: VOICE_LANGUAGES.some((item) => item.value === language)
+    language: !(language === 'auto' && normalizeEngineId(record.engineId) === 'browser') && VOICE_LANGUAGES.some((item) => item.value === language)
       ? language
       : DEFAULT_VOICE_CONFIG.language,
     maxDurationMs: normalizeMaxDuration(record.maxDurationMs),

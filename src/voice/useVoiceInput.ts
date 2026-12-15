@@ -330,12 +330,8 @@ export const useVoiceInput = (
         }, TICK_MS);
       },
       onEnd: () => {
-        // 浏览器识别自行结束（系统打断等）：没有结果就回到空闲
-        if (session !== sessionRef.current) return;
-        clearTimers();
-        setInterimText('');
-        if (engineRef.current === engine) engineRef.current = null;
-        setStatus((current) => (current === 'recording' ? 'idle' : current));
+        if (session === sessionRef.current && engineRef.current === engine)
+          void runStop('user');
       },
     };
 
@@ -381,6 +377,27 @@ export const useVoiceInput = (
     setError(null);
   }, [stop]);
 
+  useEffect(() => {
+    if (!enabled || (status !== 'requesting' && status !== 'processing'))
+      return;
+    const session = sessionRef.current;
+    const requesting = status === 'requesting';
+    const waitMs = requesting || config.engineId === 'browser' ? 30000 : 120000;
+    const timer = setTimeout(() => {
+      if (session !== sessionRef.current || !engineRef.current) return;
+      cancel();
+      reportError(
+        createVoiceError(
+          'recognition',
+          requesting
+            ? '麦克风启动超时，请检查权限后重试。'
+            : '语音识别超时，请重试或切换引擎。',
+        ),
+      );
+    }, waitMs);
+    return () => clearTimeout(timer);
+  }, [enabled, status, config.engineId, cancel, reportError]);
+
   /** 点击模式：开始 → 停止 */
   const toggle = useCallback(async () => {
     if (status === 'recording' || status === 'requesting') {
@@ -400,11 +417,14 @@ export const useVoiceInput = (
     config.cloud.language,
     config.cloud.apiKey,
     config.local.modelReady,
+    config.local.modelURL,
+    config.local.modelId,
   ].join('|');
   const previousEngineKeyRef = useRef(engineKey);
   useEffect(() => {
     if (previousEngineKeyRef.current === engineKey) return;
     previousEngineKeyRef.current = engineKey;
+    setError(null);
     sessionRef.current += 1;
     setInterimText('');
     setStopReason(null);

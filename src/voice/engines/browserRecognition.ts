@@ -46,8 +46,8 @@ class BrowserRecognitionEngine implements VoiceEngine<'browser'> {
   private resolve: ((value: VoiceTranscript) => void) | null = null;
   private reject: ((error: VoiceError) => void) | null = null;
   private callbacks: VoiceEngineCallbacks = {};
-  /** 已 start 但还没收到 onstart（如 start 在无用户手势时被浏览器忽略） */
-  private pendingOnStart: (() => void) | null = null;
+  private started = false;
+  private stopping = false;
   /** stop() 之后收尾用的中间结果回调 */
   private stopInterim: ((text: string) => void) | null = null;
 
@@ -103,7 +103,8 @@ class BrowserRecognitionEngine implements VoiceEngine<'browser'> {
     }
 
     this.callbacks = callbacks;
-    if (callbacks.onStart) this.pendingOnStart = callbacks.onStart;
+    this.started = false;
+    this.stopping = false;
     this.interrupted = false;
     this.settled = false;
     this.finalText = '';
@@ -119,7 +120,7 @@ class BrowserRecognitionEngine implements VoiceEngine<'browser'> {
     recognition.continuous = true;
     recognition.maxAlternatives = 1;
     recognition.onstart = () => {
-      this.pendingOnStart = null;
+      this.started = true;
       callbacks.onStart?.();
     };
     recognition.onresult = (event) => this.handleResult(event);
@@ -151,6 +152,7 @@ class BrowserRecognitionEngine implements VoiceEngine<'browser'> {
       return this.buildTranscript();
     }
     if (this.recognition && !this.interrupted) {
+      this.stopping = true;
       // stop() 会让浏览器把当前听到的内容作为 final 结果吐出来，然后触发 onend
       try {
         this.recognition.stop();
@@ -184,6 +186,7 @@ class BrowserRecognitionEngine implements VoiceEngine<'browser'> {
   private handleResult(event: SpeechRecognitionEventLike): void {
     const { results } = event;
     if (!results) return;
+    this.finalText = '';
     let computedInterim = '';
     for (let i = 0; i < results.length; i++) {
       const result = results[i];
@@ -222,15 +225,14 @@ class BrowserRecognitionEngine implements VoiceEngine<'browser'> {
     const wasActive = this.recognition !== null;
     if (!wasActive) return;
     this.release();
-    const neverStarted = this.pendingOnStart !== null;
-    this.pendingOnStart = null;
     if (this.settled) return;
+    const { onEnd } = this.callbacks;
+    this.callbacks = {};
     if (this.interrupted) {
       this.finishReject(createVoiceError('aborted'));
       return;
     }
-    this.callbacks = {};
-    if (neverStarted) {
+    if (!this.started) {
       // 浏览器没真正开始就结束了（例如被页面的滚动/切换打断），明确报错而不是静默
       this.finishReject(
         createVoiceError(
@@ -238,19 +240,12 @@ class BrowserRecognitionEngine implements VoiceEngine<'browser'> {
           '语音识别没有启动成功，请点击麦克风后立即说话',
         ),
       );
-      return;
+    } else if (!this.buildTranscript().text) {
+      this.finishReject(createVoiceError('empty-result'));
+    } else {
+      this.finishResolve();
     }
-    const text = this.buildTranscript().text;
-    if (!text) {
-      // 没听到内容：不必弹错误 Toast，但要给交互层一个明确的空结果
-      const error = createVoiceError('empty-result');
-      this.callbacks.onError?.(error);
-      this.finishReject(error);
-      return;
-    }
-    // 有文本：正常结束，结果通过 Promise 交给交互层（onEnd 只用于「自行结束、无结果」）
-    this.callbacks = {};
-    this.finishResolve();
+    if (!this.stopping) onEnd?.();
   }
 
   private buildTranscript(): VoiceTranscript {
@@ -281,7 +276,6 @@ class BrowserRecognitionEngine implements VoiceEngine<'browser'> {
   private release(): void {
     const recognition = this.recognition;
     this.recognition = null;
-    this.pendingOnStart = null;
     this.stopInterim = null;
     if (!recognition) return;
     recognition.onstart = null;
