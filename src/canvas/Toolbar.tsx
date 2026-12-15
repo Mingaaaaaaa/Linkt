@@ -31,7 +31,7 @@ import './Toolbar.css';
 interface ToolbarProps {
   onOpenCollaborationDialog?: () => void;
   collaborationSession?: CollaborationSession | null;
-  onOpenAIDialog?: () => void;
+  onToggleChat?: () => void;
   /** 主菜单按钮锚点（供画布层渲染菜单） */
   menuAnchor?: (el: HTMLElement | null) => void;
   /** 打开全局模型设置 */
@@ -84,7 +84,7 @@ const TOOL_GROUPS: { id: string; tools: ToolDef[] }[] = [
 export const Toolbar: React.FC<ToolbarProps> = ({
   onOpenCollaborationDialog,
   collaborationSession,
-  onOpenAIDialog,
+  onToggleChat,
   menuAnchor,
   onOpenModelSettings,
   onOpenVoiceSettings,
@@ -243,7 +243,7 @@ export const Toolbar: React.FC<ToolbarProps> = ({
             <button
               type="button"
               className="lk-icon-btn lk-icon-btn-ai"
-              onClick={onOpenAIDialog}
+              onClick={onToggleChat}
               aria-label="AI 助手"
             >
               <SparklesIcon size={19} />

@@ -129,7 +129,10 @@ export function chatPlan(
       !data.summary.trim())
   )
     throw new Error('模型未返回回答或绘图步骤');
-  if (plan.steps.length < data.steps.length)
+  if (
+    plan.steps.length <
+    data.steps.filter((step) => step.action !== 'wait').length
+  )
     plan.summary += '（已跳过无效或超出范围的步骤）';
   const used = new Set(
     plan.steps.flatMap((step) => [step.target, step.from, step.to]),

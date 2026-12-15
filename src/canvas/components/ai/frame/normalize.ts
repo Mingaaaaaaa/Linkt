@@ -44,6 +44,17 @@ const pickElementProps = (
   for (const [key, value] of Object.entries(raw)) {
     if (TEMPLATE_CONTROL_KEYS.has(key)) continue;
     if (value === undefined || value === null) continue;
+    if (key === 'points') {
+      if (!Array.isArray(value)) throw new Error('绘图坐标必须是点列表');
+      result.points = value.map((point) => {
+        const horizontal = toNumber(Array.isArray(point) ? point[0] : point?.x);
+        const vertical = toNumber(Array.isArray(point) ? point[1] : point?.y);
+        if (horizontal === undefined || vertical === undefined)
+          throw new Error('绘图坐标缺少有效的横坐标或纵坐标');
+        return [horizontal, vertical];
+      });
+      continue;
+    }
     result[key] = value;
   }
   return result as Partial<ExcalidrawElement>;

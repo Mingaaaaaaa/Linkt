@@ -23,6 +23,7 @@ import {
   getAutoAdjustRounds,
   listProviders,
   modelOptionValue,
+  refreshStaleProviders,
   resolveActiveSelection,
   saveSelection,
   setAutoAdjustRounds,
@@ -38,13 +39,10 @@ import './chat.css';
 interface Props {
   boardId: string;
   configuring: boolean;
-  classic: boolean;
   open: boolean;
   playback: FramePlaybackController;
   onClose: () => void;
   onSettings: () => void;
-  onLegacy: () => void;
-  onStart: () => void;
   onResize: (width: number) => void;
 }
 
@@ -52,8 +50,12 @@ const HistoryIcon = createIcon(
   <path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2" />,
 );
 function readSettings() {
-  const selection = resolveActiveSelection();
-  const groups = buildModelGroups(listProviders());
+  const providers = listProviders();
+  const selection = resolveActiveSelection(providers);
+  const provider =
+    providers.find((item) => item.id === selection?.providerId) ??
+    providers.find((item) => item.apiKey && item.baseURL);
+  const groups = buildModelGroups(providers);
   const options = groups.map((group) => ({
     ...group,
     options: group.options.map((option) => ({
@@ -64,6 +66,8 @@ function readSettings() {
   return {
     groups,
     options,
+    provider: provider && { id: provider.id, name: provider.name },
+    model: selection?.model,
     selected: selection
       ? modelOptionValue(selection.providerId, selection.model)
       : '',
@@ -81,6 +85,19 @@ const SettingsIcon = createIcon(
   </>,
 );
 const SendIcon = createIcon(<path d="M12 20V4m-7 7 7-7 7 7" />);
+function Usage({ stats }: { stats: NonNullable<Turn['stats']> }) {
+  const { durationMs, inputTokens, outputTokens, totalTokens } = stats;
+  const seconds = durationMs / 1000;
+  const total = totalTokens ?? (inputTokens != null && outputTokens != null ? inputTokens + outputTokens : undefined);
+  return (
+    <div className="lk-chat-usage">
+      {seconds < 0.1 ? '<0.1' : seconds.toFixed(1)} 秒
+      {total != null && ` · ${total.toLocaleString()} tokens`}
+      {outputTokens != null && seconds > 0 && ` · ${(outputTokens / seconds).toFixed(1)} TPS`}
+    </div>
+  );
+}
+
 const Message = memo(({ turn }: { turn: Turn }) => (
   <article className="lk-turn">
     <Attachments files={turn.files} />
@@ -91,6 +108,7 @@ const Message = memo(({ turn }: { turn: Turn }) => (
         {turn.status === 'undone' ? '已撤销' : `${turn.steps} 个绘制步骤`}
       </small>
     ) : null}
+    {turn.stats && <Usage stats={turn.stats} />}
   </article>
 ));
 
@@ -98,13 +116,10 @@ export default function ChatSidebar({
   boardId,
   open,
   configuring,
-  classic,
   playback,
   onClose,
   onSettings,
-  onLegacy,
   onResize,
-  onStart,
 }: Props) {
   const { thread, setThread, switchThread, titles, ready, failed } =
     useHistory(boardId);
@@ -128,8 +143,10 @@ export default function ChatSidebar({
   const abort = useRef<AbortController | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  const [{ groups, options, selected, voiceConfig }, refreshModel] =
-    useState(readSettings);
+  const [
+    { groups, options, selected, provider, model, voiceConfig },
+    refreshModel,
+  ] = useState(readSettings);
   useEffect(() => {
     if (!configuring) refreshModel(readSettings());
   }, [configuring]);
@@ -202,7 +219,6 @@ export default function ChatSidebar({
   useEffect(() => {
     if (
       !active ||
-      classic ||
       !['completed', 'cancelled', 'error'].includes(state.status) ||
       playback.isCritiquing
     )
@@ -232,7 +248,6 @@ export default function ChatSidebar({
     }));
   }, [
     active,
-    classic,
     state.status,
     playback.player,
     playback.isCritiquing,
@@ -284,7 +299,7 @@ export default function ChatSidebar({
       const canStream = scope !== 'board' && scope !== 'viewport';
       const applied = new Set<string>();
       const apply = (
-        { plan, session, ids }: Awaited<ReturnType<typeof requestTurn>>,
+        { plan, session, ids }: Omit<Awaited<ReturnType<typeof requestTurn>>, 'stats'>,
         streaming: boolean,
       ) => {
         if (!current() || controller.signal.aborted || !plan.steps.length)
@@ -309,7 +324,6 @@ export default function ChatSidebar({
           return;
         }
         finished.current = null;
-        onStart();
         setActive(turn.id);
         playback.playTurn(
           plan,
@@ -335,6 +349,7 @@ export default function ChatSidebar({
       controller.signal.throwIfAborted();
       if (useBoardStore.getState().activeBoardId !== boardId) return;
       turn.answer = plan.summary;
+      turn.stats = result.stats;
       if (plan.steps.length) {
         if (
           (scope === 'board' || scope === 'viewport') &&
@@ -345,7 +360,7 @@ export default function ChatSidebar({
           turn.answer = '已取消，画板未修改';
           return;
         }
-        if (scope === 'last' && ids.length) turn.artwork = previousIds;
+        if (scope === 'last') turn.artwork = previousIds;
         apply(result, false);
         playback.finishStream(controller, ids);
       }
@@ -384,7 +399,7 @@ export default function ChatSidebar({
   };
   const reset = (id?: string) => {
     voice.cancel();
-    if (!classic) playback.close();
+    playback.close();
     void switchThread(id);
     setHistory(false);
     setActive('');
@@ -546,7 +561,6 @@ export default function ChatSidebar({
               <Message turn={turn} />
               {active === turn.id &&
                 !pending &&
-                !classic &&
                 !stale &&
                 playback.hasSession && (
                   <section className="lk-chat-task">
@@ -681,23 +695,6 @@ export default function ChatSidebar({
               }
             />
           </div>
-          <div className="lk-chat-row">
-            <button
-              type="button"
-              className="lk-btn lk-btn-sm"
-              onClick={onSettings}
-            >
-              模型设置
-            </button>
-            <button
-              type="button"
-              className="lk-btn lk-btn-sm"
-              disabled={!!pending || running}
-              onClick={onLegacy}
-            >
-              经典绘制与插入
-            </button>
-          </div>
         </div>
       )}
       <div className="lk-chat-composer">
@@ -784,7 +781,7 @@ export default function ChatSidebar({
           >
             <SettingsIcon size={18} />
           </button>
-          {groups.length ? (
+          {provider ? (
             <Select
               aria-label="选择模型"
               className="lk-chat-model"
@@ -792,14 +789,26 @@ export default function ChatSidebar({
               popupMinWidth={284}
               value={selected}
               groups={options}
+              searchable
+              displayValue={model}
+              placeholder="选择模型"
+              footerAction={{ label: '模型设置', onClick: onSettings }}
+              customOption={(query) =>
+                query ? `使用自定义模型「${query}」· ${provider.name}` : null
+              }
+              onOpen={() => {
+                setSettings(false);
+                void refreshStaleProviders().then(() =>
+                  refreshModel(readSettings()),
+                );
+              }}
               onChange={(value) => {
                 const option = findModelOption(value, groups);
-                if (option) {
-                  saveSelection(option);
-                  refreshModel(readSettings());
-                  setSettings(false);
-                  input.current?.focus();
-                }
+                saveSelection(
+                  option ?? { providerId: provider.id, model: value },
+                );
+                refreshModel(readSettings());
+                input.current?.focus();
               }}
             />
           ) : (

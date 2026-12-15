@@ -10,7 +10,7 @@ import { createPlanStreamParser } from '../frame/streamPlan';
 import { getStreamText } from '../generate';
 import { isPicture } from './Attachments';
 import { chatPlan } from './scope';
-import { conversation, type Thread } from './thread';
+import { conversation, type Thread, type TurnStats } from './thread';
 
 const system = `${STEP_PLAN_SYSTEM_PROMPT}
 你是持续对话的画板助手。输出 JSON，先写 summary 再写 steps。根据用户意图决定：
@@ -82,6 +82,8 @@ export async function requestTurn(
   };
   const stream = await getStreamText();
   signal.throwIfAborted();
+  const startedAt = performance.now();
+  const stats: TurnStats = { durationMs: 0 };
   const result = stream({
     model: session.model,
     system,
@@ -98,6 +100,10 @@ export async function requestTurn(
   try {
     for await (const part of result.fullStream) {
       if (part.type === 'error') throw part.error;
+      if (part.type === 'finish') {
+        const { inputTokens, outputTokens, totalTokens } = part.totalUsage;
+        Object.assign(stats, { inputTokens, outputTokens, totalTokens });
+      }
       if (part.type !== 'text-delta') continue;
       if (signal.aborted) break;
       const previous = steps.length;
@@ -129,6 +135,7 @@ export async function requestTurn(
     throw new Error(describeAIError(error));
   }
   signal.throwIfAborted();
+  stats.durationMs = performance.now() - startedAt;
   const raw = parser.raw;
   if (!raw.trim()) throw new Error('模型没有返回内容');
   const data = parseReply(raw);
@@ -137,5 +144,5 @@ export async function requestTurn(
     { role: 'user', content: prompt },
     { role: 'assistant', content: JSON.stringify(plan) },
   );
-  return { plan, session, ids };
+  return { plan, session, ids, stats };
 }

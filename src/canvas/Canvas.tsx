@@ -25,11 +25,8 @@ import {
   StylePanel,
   TextEditor,
 } from './components';
-import {
-  PenOverlay,
-  PlaybackPanel,
-  useFramePlayback,
-} from './components/ai/frame';
+import { PenOverlay, useFramePlayback } from './components/ai/frame';
+import './components/DialogForms.css';
 import { ModelSettings } from './components/ai/ModelSettings';
 import { VoiceSettings } from './components/ai/VoiceSettings';
 import { BoardSwitcher } from './components/BoardSwitcher';
@@ -111,11 +108,6 @@ interface CanvasProps {
 }
 
 const ChatSidebar = lazy(() => import('./components/ai/chat/ChatSidebar'));
-const AIDialog = lazy(() =>
-  import('./components/AIDialog').then((module) => ({
-    default: module.AIDialog,
-  })),
-);
 
 export const Canvas: React.FC<CanvasProps> = ({
   width: fullWidth,
@@ -195,12 +187,9 @@ export const Canvas: React.FC<CanvasProps> = ({
   const showRulers = useCanvasStore((state) => state.showRulers);
   const rulerUnit = useCanvasStore((state) => state.rulerUnit);
 
-  // 添加 AIDialog 相关状态
-  const [showAIDialog, setShowAIDialog] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatLoaded, setChatLoaded] = useState(false);
   const [panelWidth, setPanelWidth] = useState(388);
-  const [classic, setClassic] = useState(false);
   const chatWidth = Math.min(
     fullWidth,
     Math.max(332, Math.min(panelWidth, fullWidth * 0.48)),
@@ -216,7 +205,6 @@ export const Canvas: React.FC<CanvasProps> = ({
   const [showModelSettings, setShowModelSettings] = useState(false);
   const [showVoiceSettings, setShowVoiceSettings] = useState(false);
   const hasModalOpen =
-    showAIDialog ||
     showModelSettings ||
     showVoiceSettings ||
     showShortcuts ||
@@ -757,9 +745,7 @@ export const Canvas: React.FC<CanvasProps> = ({
     return () => window.removeEventListener('resize', handleResize);
   }, [width, height, forceRender]);
 
-  // 打开模型设置时收起 AI 对话框，避免两层弹窗叠在一起
   const openModelSettings = () => {
-    setShowAIDialog(false);
     setShowModelSettings(true);
   };
 
@@ -1541,13 +1527,12 @@ export const Canvas: React.FC<CanvasProps> = ({
         <Toolbar
           onOpenCollaborationDialog={() => setShowCollaborationDialog(true)}
           collaborationSession={collaborationSession}
-          onOpenAIDialog={() => {
+          onToggleChat={() => {
             setChatLoaded(true);
             setChatOpen((value) => !value);
           }}
           onOpenModelSettings={openModelSettings}
           onOpenVoiceSettings={() => {
-            setShowAIDialog(false);
             setShowVoiceSettings(true);
           }}
           onOpenShortcuts={() => setShowShortcuts(true)}
@@ -1695,51 +1680,6 @@ export const Canvas: React.FC<CanvasProps> = ({
             label={framePlayback.state.actionText || undefined}
           />
         )}
-        {(classic || !chatLoaded) && framePlayback.hasSession && (
-          <PlaybackPanel
-            plan={framePlayback.plan}
-            state={framePlayback.state}
-            isLoading={framePlayback.isLoading}
-            onPlay={framePlayback.play}
-            onPause={framePlayback.pause}
-            onNext={framePlayback.next}
-            onSpeedChange={framePlayback.setSpeed}
-            onCancelCheck={framePlayback.cancelCritic}
-            isChecking={framePlayback.isCritiquing}
-            onSeek={framePlayback.seek}
-            onSeekCommit={framePlayback.seekCommit}
-            onCancel={framePlayback.cancel}
-            onRollback={framePlayback.rollback}
-            onCommit={framePlayback.commit}
-            onFollowUp={framePlayback.followUp}
-            feedback={framePlayback.feedback}
-            onRegenerate={
-              framePlayback.canRegenerate ? framePlayback.regenerate : undefined
-            }
-            canRegenerate={framePlayback.canRegenerate}
-            onClose={framePlayback.close}
-          />
-        )}
-
-        {showAIDialog && (
-          <Suspense fallback={null}>
-            <AIDialog
-              open={showAIDialog}
-              onClose={() => setShowAIDialog(false)}
-              collaborationSession={collaborationSession}
-              collaborationService={collaborationService}
-              onStartFrameByFrame={(prompt, ids) => {
-                setClassic(true);
-                setChatOpen(false);
-                void framePlayback.start(prompt, ids);
-              }}
-              frameError={framePlayback.error}
-              onOpenModelSettings={openModelSettings}
-            />
-          </Suspense>
-        )}
-
-        {/* 模型设置：全局配置，从设置入口或未配置时进入 */}
         <Modal
           open={showVoiceSettings}
           onClose={() => setShowVoiceSettings(false)}
@@ -1773,13 +1713,10 @@ export const Canvas: React.FC<CanvasProps> = ({
               boardId={activeBoardId}
               open={chatOpen}
               configuring={showModelSettings || showVoiceSettings}
-              classic={classic}
               playback={framePlayback}
               onClose={() => setChatOpen(false)}
               onResize={setPanelWidth}
               onSettings={openModelSettings}
-              onLegacy={() => setShowAIDialog(true)}
-              onStart={() => setClassic(false)}
             />
           </div>
         </Suspense>

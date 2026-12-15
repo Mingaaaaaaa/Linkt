@@ -1,10 +1,18 @@
 import type { ModelMessage } from 'ai';
 
+export interface TurnStats {
+  durationMs: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  totalTokens?: number;
+}
+
 export interface Turn {
   id: string;
   prompt: string;
   answer: string;
   steps?: number;
+  stats?: TurnStats;
   artwork?: string[];
   files?: File[];
   status: 'done' | 'stopped' | 'undone' | 'error';

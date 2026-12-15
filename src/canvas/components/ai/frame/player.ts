@@ -1,7 +1,8 @@
 import { defaultStrokeColor } from '../../../../ui/theme';
-import { rerouteBoundArrow } from '../../../core/arrowRouting';
+import { ARROW_CLEARANCE, rerouteBoundArrow } from '../../../core/arrowRouting';
 import { createBoundArrow, createText } from '../../../ElementUtils';
 import type {
+  ArrowBinding,
   ExcalidrawElement,
   NonDeletedExcalidrawElement,
 } from '../../../types';
@@ -1328,6 +1329,48 @@ export class AIPlanPlayer {
   private finish() {
     // 通知画布：本次绘制结束，检查内容是否都在视口内
     if (this.sessionCreated.size > 0) {
+      const artwork = this.getArtwork();
+      const nodes = artwork.filter(
+        (element) =>
+          !element.locked &&
+          !element.angle &&
+          element.width > 0 &&
+          element.height > 0 &&
+          (element.type === 'rectangle' ||
+            element.type === 'ellipse' ||
+            element.type === 'diamond'),
+      );
+      for (const arrow of artwork) {
+        if (
+          arrow.type !== 'arrow' ||
+          !this.sessionCreated.has(arrow.id) ||
+          arrow.angle ||
+          arrow.startBinding ||
+          arrow.endBinding
+        )
+          continue;
+        const points = arrow.points;
+        const [startX, startY] = points?.[0] ?? [0, 0];
+        const [endX, endY] = points?.[points.length - 1] ?? [
+          arrow.width,
+          arrow.height,
+        ];
+        const startBinding = matchEndpoint(
+          nodes,
+          arrow.x + startX,
+          arrow.y + startY,
+        );
+        const endBinding = matchEndpoint(nodes, arrow.x + endX, arrow.y + endY);
+        if (
+          !startBinding ||
+          !endBinding ||
+          startBinding.elementId === endBinding.elementId
+        )
+          continue;
+        const updates = { startBinding, endBinding };
+        this.host?.updateElement(arrow.id, updates);
+        this.host?.broadcast?.({ type: 'update', id: arrow.id, updates });
+      }
       this.host?.onArtworkComplete?.([...this.sessionCreated]);
     }
     this.emit({
@@ -1433,6 +1476,51 @@ const actionArrowStyle = (step: AIStep) => {
     ...changes,
   };
 };
+
+function matchEndpoint(
+  nodes: readonly ExcalidrawElement[],
+  left: number,
+  top: number,
+) {
+  let match: ArrowBinding | undefined;
+  let nearest = Infinity;
+  for (const node of nodes) {
+    const deltaX = left - node.x - node.width / 2;
+    const deltaY = top - node.y - node.height / 2;
+    const horizontal = Math.abs(deltaX) - node.width / 2;
+    const vertical = Math.abs(deltaY) - node.height / 2;
+    const distance = Math.abs(Math.max(horizontal, vertical));
+    if (distance > ARROW_CLEARANCE || distance > nearest) continue;
+    const onSide = horizontal > vertical;
+    const focus = onSide
+      ? (2 * deltaY) / node.height
+      : (2 * deltaX) / node.width;
+    if (
+      Math.abs(focus) > 1 ||
+      (node.type !== 'rectangle' && Math.abs(focus) > 0.25)
+    )
+      continue;
+    match =
+      distance === nearest
+        ? undefined
+        : {
+            elementId: node.id,
+            side: onSide
+              ? deltaX < 0
+                ? 'left'
+                : 'right'
+              : deltaY < 0
+                ? 'top'
+                : 'bottom',
+            focus:
+              node.type === 'ellipse'
+                ? (Math.asin(focus) * 2) / Math.PI
+                : focus,
+          };
+    nearest = distance;
+  }
+  return match;
+}
 
 export const createPlayer = (options?: PlayerOptions) =>
   new AIPlanPlayer(options);

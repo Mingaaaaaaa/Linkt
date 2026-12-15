@@ -119,12 +119,19 @@ export const maybeCenter = (
   viewport: ViewportBox,
   margin = 24,
 ): ViewState | null => {
-  if (!content) return null;
-  // 退化情况：所有元素都是零尺寸（例如只剩一个空文本）
-  if (!Number.isFinite(content.x1) || !Number.isFinite(content.x2)) return null;
+  if (!content || viewport.width <= 0 || viewport.height <= 0) return null;
+  const width = content.x2 - content.x1;
+  const height = content.y2 - content.y1;
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return null;
+  const padding = Math.min(margin, viewport.width / 4, viewport.height / 4);
   const visible = visibleSceneBox(view, viewport);
-  if (isFullyVisible(content, visible, margin)) return null;
-  return centerOnContent(content, view, viewport);
+  if (isFullyVisible(content, visible, padding / view.zoom)) return null;
+  const zoom = Math.min(
+    view.zoom,
+    (viewport.width - 2 * padding) / Math.max(1, width),
+    (viewport.height - 2 * padding) / Math.max(1, height),
+  );
+  return centerOnContent(content, { ...view, zoom }, viewport);
 };
 
 /** 三次缓出曲线：起步干脆、落地柔和 */
@@ -138,9 +145,11 @@ export interface ScrollAnimationOptions {
   fromY: number;
   toX: number;
   toY: number;
+  fromZoom?: number;
+  toZoom?: number;
   durationMs?: number;
   /** 每帧应用新滚动位置；返回 false 时主动中止动画（例如用户接管了画布拖拽） */
-  onStep: (x: number, y: number) => boolean | undefined;
+  onStep: (left: number, top: number, zoom: number) => boolean | undefined;
   onDone?: () => void;
 }
 
@@ -153,6 +162,8 @@ export const animateScrollTo = ({
   fromY,
   toX,
   toY,
+  fromZoom = 1,
+  toZoom = fromZoom,
   durationMs = 420,
   onStep,
   onDone,
@@ -160,11 +171,11 @@ export const animateScrollTo = ({
   const dx = toX - fromX;
   const dy = toY - fromY;
   if (
-    Math.hypot(dx, dy) < 1 ||
+    (Math.hypot(dx, dy) < 1 && fromZoom === toZoom) ||
     durationMs <= 0 ||
     typeof requestAnimationFrame !== 'function'
   ) {
-    onStep(toX, toY);
+    onStep(toX, toY, toZoom);
     onDone?.();
     return () => undefined;
   }
@@ -178,7 +189,11 @@ export const animateScrollTo = ({
     if (startedAt === null) startedAt = now;
     const progress = Math.min(1, (now - startedAt) / durationMs);
     const eased = easeOutCubic(progress);
-    const keepGoing = onStep(fromX + dx * eased, fromY + dy * eased);
+    const keepGoing = onStep(
+      fromX + dx * eased,
+      fromY + dy * eased,
+      fromZoom + (toZoom - fromZoom) * eased,
+    );
     if (keepGoing === false) {
       cancelled = true;
       return;

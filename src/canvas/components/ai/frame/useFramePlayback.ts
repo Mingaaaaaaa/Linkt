@@ -140,35 +140,47 @@ export const useFramePlayback = ({
   const batchOpenRef = useRef(false);
 
   /** 平滑把视口平移到目标位置；若用户中途手动拖拽/缩放，立即让出控制权 */
-  const smoothPanTo = useCallback((targetX: number, targetY: number) => {
-    panCancelRef.current?.();
-    const initial = useCanvasStore.getState();
-    let expectedX = initial.scrollX;
-    let expectedY = initial.scrollY;
-    panCancelRef.current = animateScrollTo({
-      fromX: initial.scrollX,
-      fromY: initial.scrollY,
-      toX: targetX,
-      toY: targetY,
-      durationMs: 420,
-      onStep: (x, y) => {
-        const cur = useCanvasStore.getState();
-        if (
-          Math.abs(cur.scrollX - expectedX) > 2 ||
-          Math.abs(cur.scrollY - expectedY) > 2
-        ) {
-          return false;
-        }
-        expectedX = x;
-        expectedY = y;
-        cur.setScrollPosition(x, y);
-        return true;
-      },
-      onDone: () => {
-        panCancelRef.current = null;
-      },
-    });
-  }, []);
+  const smoothPanTo = useCallback(
+    (targetX: number, targetY: number, targetZoom: number) => {
+      panCancelRef.current?.();
+      const initial = useCanvasStore.getState();
+      let expectedX = initial.scrollX;
+      let expectedY = initial.scrollY;
+      let expectedZoom = initial.zoom.value;
+      panCancelRef.current = animateScrollTo({
+        fromX: initial.scrollX,
+        fromY: initial.scrollY,
+        toX: targetX,
+        toY: targetY,
+        fromZoom: initial.zoom.value,
+        toZoom: targetZoom,
+        durationMs: 420,
+        onStep: (left, top, scale) => {
+          const cur = useCanvasStore.getState();
+          if (
+            cur.zoom.value !== expectedZoom ||
+            Math.abs(cur.scrollX - expectedX) > 2 ||
+            Math.abs(cur.scrollY - expectedY) > 2
+          ) {
+            return false;
+          }
+          expectedX = left;
+          expectedY = top;
+          expectedZoom = scale;
+          useCanvasStore.setState({
+            scrollX: left,
+            scrollY: top,
+            zoom: scale === cur.zoom.value ? cur.zoom : { value: scale },
+          });
+          return true;
+        },
+        onDone: () => {
+          panCancelRef.current = null;
+        },
+      });
+    },
+    [],
+  );
 
   const host = useMemo<PlaybackHost>(() => {
     const store = () => useCanvasStore.getState();
@@ -204,7 +216,7 @@ export const useFramePlayback = ({
           },
           viewport,
         );
-        if (next) smoothPanTo(next.scrollX, next.scrollY);
+        if (next) smoothPanTo(next.scrollX, next.scrollY, next.zoom);
       },
       onArtworkComplete: (ids) => {
         // 画完检查可见性：模型给的坐标可能落在视口外，
@@ -216,6 +228,11 @@ export const useFramePlayback = ({
           .map((id) => state.scene.getElementById(id))
           .filter((el): el is ExcalidrawElement => !!el);
         const bounds = artworkBounds(drawn);
+        const toolbar = document.querySelector('.lk-toolbar-center');
+        const padding = Math.max(
+          80,
+          (toolbar?.getBoundingClientRect().bottom ?? 0) + 16,
+        );
         const next = maybeCenter(
           bounds,
           {
@@ -224,9 +241,10 @@ export const useFramePlayback = ({
             zoom: state.zoom.value,
           },
           viewport,
+          padding,
         );
         if (next) {
-          smoothPanTo(next.scrollX, next.scrollY);
+          smoothPanTo(next.scrollX, next.scrollY, next.zoom);
         }
       },
     };

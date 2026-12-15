@@ -1,0 +1,121 @@
+.lk-modal-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--lk-radius);
+  background: linear-gradient(135deg, var(--lk-accent), #a78bfa);
+  color: #fff;
+  box-shadow: var(--lk-shadow-sm);
+}
+
+.lk-hint {
+  margin: 0;
+  color: var(--lk-text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.lk-field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.lk-input-group {
+  display: flex;
+  gap: 8px;
+}
+
+.lk-input-group .lk-input {
+  flex: 1;
+}
+
+.lk-spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: lk-spin 0.7s linear infinite;
+}
+
+@keyframes lk-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* 提示条 */
+.lk-alert {
+  padding: 10px 12px;
+  border-radius: var(--lk-radius-sm);
+  border: 1px solid transparent;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.lk-alert-danger {
+  background: var(--lk-danger-soft);
+  border-color: color-mix(in srgb, var(--lk-danger) 22%, transparent);
+  color: var(--lk-danger);
+}
+
+.lk-alert-success {
+  background: var(--lk-success-soft);
+  color: var(--lk-success);
+}
+
+.lk-collab-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.lk-status-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--lk-border);
+  border-radius: var(--lk-radius-sm);
+  background: var(--lk-surface-card);
+  box-shadow: var(--lk-shadow-xs);
+  font-size: 13px;
+}
+
+.lk-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--lk-text-muted);
+}
+
+.lk-status-live {
+  color: var(--lk-success);
+  font-weight: 500;
+}
+
+.lk-status-live + .lk-chip,
+.lk-status-row:has(.lk-status-live) .lk-status-dot {
+  background: var(--lk-success);
+}
+
+.lk-status-pending {
+  color: var(--lk-warning);
+  font-weight: 500;
+}
+
+.lk-status-row:has(.lk-status-pending) .lk-status-dot {
+  background: var(--lk-warning);
+}
+
+.lk-status-off {
+  color: var(--lk-text-muted);
+}
+
+.lk-push-right {
+  margin-left: auto;
+}

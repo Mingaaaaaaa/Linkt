@@ -194,6 +194,12 @@
 .lk-chat-answer {
   margin: 16px 2px 6px;
 }
+.lk-chat-usage {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--lk-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
 .lk-turn small {
   color: var(--lk-text-muted);
 }

@@ -1048,6 +1048,7 @@ export const createModelFromConnection = (
   // 其余一律按 OpenAI 兼容协议处理（OpenRouter、SiliconFlow、本地 Ollama、vLLM 等）
   return createOpenAICompatible({
     name: 'linkt-openai-compatible',
+    includeUsage: true,
     baseURL,
     apiKey,
   })(model);

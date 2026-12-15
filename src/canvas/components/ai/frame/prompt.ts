@@ -7,7 +7,7 @@ export const STEP_PLAN_SYSTEM_PROMPT = `根据用户需求生成可在白板上�
 - update：target 指定元素，changes 只写改变的属性。
 - move：target 指定元素，dx、dy 表示相对位移，也可用 changes.x、changes.y 指定绝对坐标。
 - delete：target 指定要删除的元素。
-- connect：from、to 指定两个元素，生成随端点移动的绑定箭头，可选 label。
+- connect：from、to 指定两个元素，生成随端点移动的绑定箭头，可选 label。节点间的连线使用 connect，独立指示箭头才使用 create。
 - wait：wait 指定停顿毫秒数。
 
 元素属性：type 可为 rectangle、diamond、ellipse、arrow、line、text、freeDraw、image。

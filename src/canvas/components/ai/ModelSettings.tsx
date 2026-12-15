@@ -188,9 +188,11 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
   useEffect(() => {
     const baseURL = draft.baseURL.trim();
     const apiKey = draft.apiKey.trim();
+    setTesting(false);
+    setTestResult(null);
+    setDraftModels([]);
     if (!baseURL || !apiKey) {
       draftSeq.current += 1;
-      setDraftModels([]);
       setDraftFetching(false);
       return;
     }
@@ -312,12 +314,14 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
       });
       return;
     }
+    const seq = draftSeq.current;
     const result = await testConnection({
       protocol: draft.protocol,
       baseURL: draft.baseURL,
       apiKey: draft.apiKey,
       model,
     });
+    if (seq !== draftSeq.current) return;
     setTestResult(result);
     setTesting(false);
   };
@@ -565,13 +569,6 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
                         ) : null}
                       </section>
                     ) : null}
-                    {testResult && provider.id === editingId ? (
-                      <div
-                        className={`lk-provider-test ${testResult.ok ? 'is-ok' : 'is-bad'}`}
-                      >
-                        {testResult.ok ? '连接成功' : testResult.message}
-                      </div>
-                    ) : null}
                   </div>
                   <div className="lk-provider-actions">
                     <button
@@ -720,14 +717,22 @@ export const ModelSettings: React.FC<ModelSettingsProps> = ({
             </label>
 
             <div className="lk-provider-form-foot">
-              <span className="lk-hint">
-                {!draftComplete
-                  ? '填写地址与 Key 后会自动获取可用模型'
-                  : draftFetching
-                    ? '正在获取模型列表…'
-                    : modelCount > 0
-                      ? `共 ${modelCount} 个模型可用`
-                      : '暂时获取不到模型列表，可直接保存，画图时也能手动填写模型名'}
+              <span className="lk-hint" role="status">
+                {testResult ? (
+                  <span
+                    className={`lk-provider-test ${testResult.ok ? 'is-ok' : 'is-bad'}`}
+                  >
+                    {testResult.ok ? '连接成功' : testResult.message}
+                  </span>
+                ) : !draftComplete ? (
+                  '填写地址与 Key 后会自动获取可用模型'
+                ) : draftFetching ? (
+                  '正在获取模型列表…'
+                ) : modelCount > 0 ? (
+                  `共 ${modelCount} 个模型可用`
+                ) : (
+                  '暂时获取不到模型列表，可直接保存，画图时也能手动填写模型名'
+                )}
               </span>
               <div className="lk-provider-form-actions">
                 <button
