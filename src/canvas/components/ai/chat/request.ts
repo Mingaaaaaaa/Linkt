@@ -18,6 +18,30 @@ const system = `${STEP_PLAN_SYSTEM_PROMPT}
 新增时只创建本轮内容；修改时仅引用本轮提供的可编辑 id。不要删除存量元素。需要修改但未获得目标时请用户框选或引用目标。历史仅用于理解对话，不代表操作权限。
 绘图时 summary 简述操作，不要预告已完成。每个独立操作单独成步。修改已有图形的填色用 update 的 changes.backgroundColor，不要用重叠图形盖住原图。`;
 
+function parseReply(raw: string) {
+  if (/^[\s`]*\{|^\s*```json/i.test(raw)) return extractJson(raw);
+  const fence = raw.indexOf('```');
+  if (fence > 0) {
+    const prefix = raw.slice(0, fence).trimEnd();
+    const block = /^```json[ \t]*\r?\n([\s\S]+?)\r?\n[ \t]*```\s*$/i.exec(raw.slice(fence));
+    if (
+      block && !block[1].includes('```') &&
+      !/(?:示例|举例|例如|样例|\bexample\b|\bsample\b|[:：]$)/i.test(prefix) &&
+      /^\s*\{\s*"summary"\s*:/.test(block[1])
+    ) {
+      const plan = JSON.parse(block[1]);
+      if (typeof plan.summary === 'string' && Array.isArray(plan.steps)) return plan;
+    }
+    return { summary: raw, steps: [] };
+  }
+  const start = raw.search(/^[ \t]*\{\s*"summary"\s*:/m);
+  if (start > 0 && raw.trimEnd().endsWith('}') && !raw.includes('```')) {
+    const candidate = raw.slice(start);
+    if (/"steps"\s*:\s*\[/.test(candidate)) return JSON.parse(candidate);
+  }
+  return { summary: raw, steps: [] };
+}
+
 export async function requestTurn(
   thread: Thread,
   prompt: string,
@@ -66,6 +90,7 @@ export async function requestTurn(
   });
   const idScope = crypto.randomUUID();
   const editableIds = elements.map((element) => element.id);
+  session.referenceIds = editableIds;
   const steps: unknown[] = [];
   const parser = createPlanStreamParser((step) => steps.push(step));
   let shown = '';
@@ -106,9 +131,7 @@ export async function requestTurn(
   signal.throwIfAborted();
   const raw = parser.raw;
   if (!raw.trim()) throw new Error('模型没有返回内容');
-  const data = /^[\s`]*\{|^\s*```json/.test(raw)
-    ? extractJson(raw)
-    : { summary: raw, steps: [] };
+  const data = parseReply(raw);
   const { plan, ids } = chatPlan(data, editableIds, idScope);
   session.history.push(
     { role: 'user', content: prompt },

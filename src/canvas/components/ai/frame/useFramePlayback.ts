@@ -682,24 +682,34 @@ export const useFramePlayback = ({
     async (session: DrawingSession, signal: AbortSignal, request?: string) => {
       const player = getPlayer();
       const elements = player.getArtwork();
-      if (!elements.length) return false;
+      if (!elements.length || elements.some(element => element.locked)) return false;
+      const editable = new Set(elements.map(element => element.id));
+      const references = new Set(session.referenceIds.filter(id => !editable.has(id)));
+      const visible = references.size
+        ? useCanvasStore.getState().getNonDeletedElements().filter(element =>
+            !element.locked && (references.has(element.id) || editable.has(element.id)),
+          )
+        : elements;
+      if (visible.length !== references.size + elements.length) return false;
       const unchanged = () => {
         const current = player.getArtwork();
+        const scene = useCanvasStore.getState().scene;
         return (
           !signal.aborted &&
           player.getState().status === 'completed' &&
+          visible.every(element => scene.getElementById(element.id) === element) &&
           current.length === elements.length &&
           current.every((element, index) => element === elements[index])
         );
       };
-      const shot = await snapshotCanvas(elements);
+      const shot = await snapshotCanvas(visible);
       if (!shot || !unchanged()) return false;
 
       const fixPrefix = `fix-${Date.now().toString(36)}-`;
       const turn = { ...session, history: [...session.history] };
       const plan = await generateDrawPlan({
         session: turn,
-        prompt: request ?? ADJUST_DRAWING_PROMPT,
+        prompt: [request ?? ADJUST_DRAWING_PROMPT, references.size ? '截图中未列入定位信息的图形仅供参考，不要重画或修改。' : ''].join('\n'),
         protectedIds: selectedRef.current,
         imageDataURL: shot.dataURL,
         elements,

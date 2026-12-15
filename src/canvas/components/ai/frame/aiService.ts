@@ -37,6 +37,7 @@ export const createDrawingSession = (generate?: StreamTextFn) => ({
   model: generate ? null : getCurrentModel(),
   generate,
   history: [] as ModelMessage[],
+  referenceIds: [] as string[],
 });
 
 export type DrawingSession = ReturnType<typeof createDrawingSession>;
