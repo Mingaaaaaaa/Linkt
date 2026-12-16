@@ -18,6 +18,7 @@ import {
 import {
   DEFAULT_VOICE_CONFIG,
   getVoiceConfig,
+  resetVoiceConfig,
   saveVoiceConfig,
   VOICE_LANGUAGES,
 } from '../../../voice/storage';
@@ -62,9 +63,7 @@ const availabilityHint = (
 
 const matchMirrorPreset = (rawUrl: string) => {
   const clean = rawUrl.trim().replace(/\/+$/, '');
-  if (!clean) {
-    return LOCAL_WHISPER_MIRRORS.find((m) => m.id === 'huggingface') ?? null;
-  }
+  if (!clean) return LOCAL_WHISPER_MIRRORS[0] ?? null;
   return (
     LOCAL_WHISPER_MIRRORS.find((m) => m.url.replace(/\/+$/, '') === clean) ??
     null
@@ -117,6 +116,7 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
   };
 
   const updateLocal = (patch: Partial<LocalWhisperConfig>) => {
+    const next = { ...config.local, ...patch };
     if (
       (patch.modelURL !== undefined && patch.modelURL !== config.local.modelURL) ||
       (patch.modelId !== undefined && patch.modelId !== config.local.modelId)
@@ -124,15 +124,14 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
       localWhisperStore.reset();
       update({
         local: {
-          ...config.local,
-          ...patch,
+          ...next,
           downloadAccepted: false,
           modelReady: false,
         },
       });
       return;
     }
-    update({ local: { ...config.local, ...patch } });
+    update({ local: next });
   };
 
   const handlePrepare = async () => {
@@ -378,21 +377,20 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
                   />
                 </div>
               ) : null}
-              <div className="lk-voice-actions">
-                <button
-                  type="button"
-                  className="lk-btn lk-btn-primary lk-btn-sm"
-                  onClick={handlePrepare}
-                  disabled={
-                    preparing || (customMirror && !config.local.modelURL.trim())
-                  }
-                >
-                  {preparing ? '下载中…' : '下载模型'}
-                </button>
-                {preparing ? (
-                  <span className="lk-hint">{localStatus.message}</span>
-                ) : null}
-              </div>
+              {preparing ? (
+                <span className="lk-hint">{localStatus.message}</span>
+              ) : (
+                <div className="lk-voice-actions">
+                  <button
+                    type="button"
+                    className="lk-btn lk-btn-primary lk-btn-sm"
+                    onClick={handlePrepare}
+                    disabled={customMirror && !config.local.modelURL.trim()}
+                  >
+                    下载模型
+                  </button>
+                </div>
+              )}
               {localStatus.status === 'error' &&
               voiceTest.error?.message !== localStatus.message ? (
                 <div className="lk-alert lk-alert-danger">
@@ -555,11 +553,12 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
         className="lk-btn lk-btn-ghost lk-btn-sm"
         disabled={preparing}
         onClick={() => {
+          if (preparing) return;
+          const restored = resetVoiceConfig();
           localWhisperStore.reset();
-          setConfig(DEFAULT_VOICE_CONFIG);
+          setConfig(restored);
           setCustomMirror(false);
-          saveVoiceConfig(DEFAULT_VOICE_CONFIG);
-          onChange?.(DEFAULT_VOICE_CONFIG);
+          onChange?.(restored);
           toast.success('已恢复默认设置');
         }}
       >

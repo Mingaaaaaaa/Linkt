@@ -30,10 +30,10 @@ import { resolveVoiceContext, stopMediaStream } from './env';
 export const DEFAULT_LOCAL_MODEL = {
   id: 'Xenova/whisper-small',
   sizeMB: 241,
-  url: 'https://huggingface.co/',
+  url: 'https://modelscope.cn/models/',
 } as const;
 
-/** 预设模型下载源：优先国内可直连且带完整 CORS 的魔搭社区 */
+/** 预设模型下载源：默认选择国内可直连且带完整 CORS 的魔搭社区 */
 export const LOCAL_WHISPER_MIRRORS = [
   {
     id: 'modelscope',
@@ -232,7 +232,7 @@ const isLocalReady = (config: LocalWhisperConfig) => {
 /** 规范化镜像根地址（必须以 / 结尾供 Transformers.js 拼接路径） */
 export const normalizeMirrorHost = (raw?: string): string => {
   const trimmed = (raw ?? '').trim();
-  if (!trimmed) return 'https://huggingface.co/';
+  if (!trimmed) return DEFAULT_LOCAL_MODEL.url;
   return `${trimmed.replace(/\/+$/, '')}/`;
 };
 

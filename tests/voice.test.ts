@@ -339,6 +339,24 @@ const unmount = async () => {
   container = undefined;
 };
 
+const findButton = (text: string) =>
+  Array.from(document.querySelectorAll('button')).find(
+    (button) => button.textContent?.trim() === text,
+  );
+
+const renderVoiceSettings = async (onChange?: (config: VoiceConfig) => void) => {
+  const mod = await import(
+    '../src/canvas/components/ai/VoiceSettings'
+  );
+  const S = mod.VoiceSettings;
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => {
+    root?.render(createElement(S, { onChange }));
+  });
+};
+
 const cloudConfig = (patch: Partial<VoiceConfig['cloud']> = {}): VoiceConfig =>
   normalizeVoiceConfig({
     ...DEFAULT_VOICE_CONFIG,
@@ -453,6 +471,12 @@ describe('引擎可用性检测', () => {
     expect(track({ file: 'model', loaded: 240.2 * 1024 * 1024 })?.ratio).toBeGreaterThan(0.98);
     const tiny = createDownloadProgressTracker(42 * 1024 * 1024);
     expect(tiny({ file: 'model', loaded: 43_622_127 })?.ratio).toBeGreaterThan(0.98);
+  });
+
+  it('本地 Whisper：默认下载源是国内 ModelScope', () => {
+    expect(DEFAULT_VOICE_CONFIG.local.modelURL).toBe(
+      'https://modelscope.cn/models/',
+    );
   });
 
   it('本地 Whisper：未下载时标注模型大小', () => {
@@ -638,6 +662,58 @@ describe('配置持久化', () => {
     expect(normalizeVoiceConfig({ maxDurationMs: 120_000 }).maxDurationMs).toBe(
       120_000,
     );
+  });
+
+  it('语音设置恢复默认时把非默认下载源恢复为 ModelScope', async () => {
+    updateVoiceConfig({
+      local: {
+        ...DEFAULT_VOICE_CONFIG.local,
+        modelId: 'Xenova/whisper-tiny',
+        modelURL: 'https://hf-mirror.com/',
+        modelReady: true,
+        downloadAccepted: true,
+      },
+    });
+    await renderVoiceSettings();
+    expect(
+      document.querySelector<HTMLElement>(
+        '[role="radiogroup"][aria-label="模型下载源"] [aria-pressed="true"]',
+      )?.textContent,
+    ).toContain('hf-mirror');
+
+    await act(async () => {
+      const restore = findButton('恢复默认');
+      const props = restore
+        ? Object.entries(restore).find(([key]) => key.startsWith('__reactProps'))
+        : undefined;
+      const onClick = (props?.[1] as { onClick?: () => void } | undefined)
+        ?.onClick;
+      if (!onClick) throw new Error('找不到恢复默认处理器');
+      onClick();
+    });
+    const restored = getVoiceConfig();
+    expect(restored.cloud.baseURL).toBe(DEFAULT_VOICE_CONFIG.cloud.baseURL);
+    expect(document.querySelector('.lk-voice-field input.lk-input')).toBeNull();
+    expect(
+      document.querySelector<HTMLElement>(
+        '[role="radiogroup"][aria-label="模型下载源"] [aria-pressed="true"]',
+      )?.textContent,
+    ).toContain('ModelScope');
+  });
+
+  it('下载本地模型时隐藏下载按钮，只显示进度', async () => {
+    await renderVoiceSettings();
+    expect(findButton('下载模型')).toBeTruthy();
+    await act(async () => {
+      localWhisperStore.set({
+        status: 'downloading',
+        progress: 0.42,
+        message: '正在下载模型… 42%',
+      });
+    });
+    expect(findButton('下载模型')).toBeUndefined();
+    expect(document.querySelector('.lk-voice-progress-fill')).not.toBeNull();
+    expect(document.body.textContent).toContain('正在下载模型… 42%');
   });
 
   it('updateVoiceConfig 做部分更新，resetVoiceConfig 恢复默认', () => {

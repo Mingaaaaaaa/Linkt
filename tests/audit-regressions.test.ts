@@ -274,7 +274,7 @@ describe('回归测试：本地 Whisper 默认模型迁移与镜像规范化', (
     expect(DEFAULT_VOICE_CONFIG.engineId).toBe('local');
     expect(DEFAULT_VOICE_CONFIG.local.modelId).toBe('Xenova/whisper-small');
     expect(DEFAULT_VOICE_CONFIG.local.modelURL).toBe(
-      'https://huggingface.co/',
+      'https://modelscope.cn/models/',
     );
     const migrated = normalizeVoiceConfig({
       local: { modelId: 'ggml-base-q5_1', modelURL: 'https://hf-mirror.com', modelReady: true },
@@ -285,7 +285,7 @@ describe('回归测试：本地 Whisper 默认模型迁移与镜像规范化', (
     expect(normalizeMirrorHost(migrated.local.modelURL)).toBe(
       'https://hf-mirror.com/',
     );
-    expect(normalizeMirrorHost('')).toBe('https://huggingface.co/');
+    expect(normalizeMirrorHost('')).toBe('https://modelscope.cn/models/');
     expect(resolveRemotePathTemplate('https://modelscope.cn/models/')).toBe(
       '{model}/resolve/master/',
     );
