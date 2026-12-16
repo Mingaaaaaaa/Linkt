@@ -83,6 +83,7 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
   const [customMirror, setCustomMirror] = useState(
     () => !matchMirrorPreset(getVoiceConfig().local.modelURL),
   );
+  const [addingLocalModel, setAddingLocalModel] = useState(false);
 
   const voiceTest = useVoiceInput({
     config,
@@ -134,17 +135,29 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
     update({ local: next });
   };
 
+  /** 替换当前本地模型后要重新下载，所以回到“待添加模型”状态 */
+  const replaceLocalModel = (patch: Partial<LocalWhisperConfig>) => {
+    setAddingLocalModel(true);
+    updateLocal(patch);
+  };
+
   const handlePrepare = async () => {
     voiceTest.cancel();
+    const target = {
+      ...getVoiceConfig().local,
+      downloadAccepted: true,
+    };
     updateLocal({ downloadAccepted: true });
     try {
-      await prepareLocalModel({ ...config.local, downloadAccepted: true });
+      await prepareLocalModel(target);
       const { local } = getVoiceConfig();
       if (
-        local.modelId === config.local.modelId &&
-        local.modelURL === config.local.modelURL.trim()
-      )
+        local.modelId === target.modelId &&
+        local.modelURL === target.modelURL.trim()
+      ) {
         update({ local: { ...local, modelReady: true } });
+        setAddingLocalModel(false);
+      }
     } catch {
       return;
     }
@@ -153,6 +166,8 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
   const activeHint = availability.find(
     (item) => item.engineId === config.engineId,
   );
+  const localReady = activeHint?.state === 'available';
+  const showLocalModelSetup = !localReady || addingLocalModel || preparing;
   const loadingLocal = config.engineId === 'local' && preparing;
   const testDisabled =
     voiceTest.isProcessing ||
@@ -288,61 +303,30 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
       {config.engineId === 'local' ? (
         <div className="lk-voice-panel">
           <div className="lk-voice-field">
-            <span className="lk-voice-label">离线模型</span>
-            <Select
-              aria-label="离线模型"
-              disabled={preparing}
-              searchable={false}
-              value={config.local.modelId}
-              options={LOCAL_MODELS.map(model => ({ value: model.id, label: `${model.name} · 约 ${model.sizeMB}MB` }))}
-              onChange={modelId => updateLocal({ modelId })}
-            />
-          </div>
-          <div className="lk-voice-field">
             <span className="lk-voice-label">下载源</span>
-            <div
-              className="lk-voice-source-grid"
-              role="radiogroup"
+            <Select
               aria-label="模型下载源"
-            >
-              {LOCAL_WHISPER_MIRRORS.map((mirror) => {
-                const matched = matchMirrorPreset(config.local.modelURL);
-                const active = !customMirror && matched?.id === mirror.id;
-                return (
-                  <button
-                    key={mirror.id}
-                    type="button"
-                    className={`lk-voice-source-card ${active ? 'is-selected' : ''}`}
-                    aria-pressed={active}
-                    disabled={preparing}
-                    onClick={() => {
-                      setCustomMirror(false);
-                      updateLocal({ modelURL: mirror.url });
-                    }}
-                  >
-                    <span className="lk-voice-source-title">
-                      {mirror.label}
-                    </span>
-                    <span className="lk-voice-source-desc">{mirror.desc}</span>
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                className={`lk-voice-source-card ${customMirror ? 'is-selected' : ''}`}
-                aria-pressed={customMirror}
-                disabled={preparing}
-                onClick={() => {
+              disabled={preparing || (localReady && !addingLocalModel)}
+              searchable={false}
+              value={customMirror ? '__custom__' : (matchMirrorPreset(config.local.modelURL)?.id ?? '')}
+              options={[
+                ...LOCAL_WHISPER_MIRRORS.map((mirror) => ({
+                  value: mirror.id,
+                  label: `${mirror.label} · ${mirror.desc}`,
+                })),
+                { value: '__custom__', label: '自定义地址' },
+              ]}
+              onChange={(value) => {
+                if (value === '__custom__') {
                   setCustomMirror(true);
-                  if (matchMirrorPreset(config.local.modelURL)) {
-                    updateLocal({ modelURL: '' });
-                  }
-                }}
-              >
-                <span className="lk-voice-source-title">自定义</span>
-                <span className="lk-voice-source-desc">内网或代理源</span>
-              </button>
-            </div>
+                  return;
+                }
+                const mirror = LOCAL_WHISPER_MIRRORS.find((item) => item.id === value);
+                if (!mirror) return;
+                setCustomMirror(false);
+                replaceLocalModel({ modelURL: mirror.url });
+              }}
+            />
           </div>
 
           {customMirror ? (
@@ -352,33 +336,61 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
                 className="lk-input"
                 value={config.local.modelURL}
                 disabled={preparing}
-                onChange={(e) => updateLocal({ modelURL: e.target.value })}
+                onChange={(e) => replaceLocalModel({ modelURL: e.target.value })}
                 placeholder="https://your-mirror.example.com/models/"
                 spellCheck={false}
               />
             </label>
           ) : null}
 
-          {activeHint?.state === 'available' ? (
-            <div className="lk-alert lk-alert-success">
-              {localStatus.status === 'ready'
-                ? '本地模型已就绪，可以离线识别。'
-                : '已下载，首次识别时会加载模型。'}
-            </div>
+          {localReady && !showLocalModelSetup ? (
+            <>
+              <div className="lk-alert lk-alert-success">
+                {localStatus.status === 'ready'
+                  ? '本地模型已就绪，可以离线识别。'
+                  : '已下载，首次识别时会加载模型。'}
+              </div>
+              <div className="lk-voice-actions">
+                <button
+                  type="button"
+                  className="lk-btn lk-btn-ghost lk-btn-sm"
+                  onClick={() => setAddingLocalModel(true)}
+                >
+                  新增模型
+                </button>
+              </div>
+            </>
           ) : (
             <>
-              {localStatus.status === 'downloading' ? (
-                <div className="lk-voice-progress">
-                  <div
-                    className="lk-voice-progress-fill"
-                    style={{
-                      width: `${Math.round((localStatus.progress ?? 0) * 100)}%`,
-                    }}
+              {addingLocalModel || !localReady ? (
+                <div className="lk-voice-field">
+                  <span className="lk-voice-label">离线模型</span>
+                  <Select
+                    aria-label="离线模型"
+                    disabled={preparing}
+                    searchable={false}
+                    value={config.local.modelId}
+                    options={LOCAL_MODELS.map((model) => ({
+                      value: model.id,
+                      label: `${model.name} · 约 ${model.sizeMB}MB`,
+                    }))}
+                    onChange={(modelId) => updateLocal({ modelId })}
                   />
                 </div>
               ) : null}
+
               {preparing ? (
-                <span className="lk-hint">{localStatus.message}</span>
+                <>
+                  <div className="lk-voice-progress">
+                    <div
+                      className="lk-voice-progress-fill"
+                      style={{
+                        width: `${Math.round((localStatus.progress ?? 0) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                  <span className="lk-hint">{localStatus.message}</span>
+                </>
               ) : (
                 <div className="lk-voice-actions">
                   <button
@@ -389,6 +401,15 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
                   >
                     下载模型
                   </button>
+                  {addingLocalModel && localReady ? (
+                    <button
+                      type="button"
+                      className="lk-btn lk-btn-ghost lk-btn-sm"
+                      onClick={() => setAddingLocalModel(false)}
+                    >
+                      取消
+                    </button>
+                  ) : null}
                 </div>
               )}
               {localStatus.status === 'error' &&
@@ -554,11 +575,18 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
         disabled={preparing}
         onClick={() => {
           if (preparing) return;
+          const currentLocal = getVoiceConfig().local;
           const restored = resetVoiceConfig();
           localWhisperStore.reset();
-          setConfig(restored);
-          setCustomMirror(false);
-          onChange?.(restored);
+          const next = {
+            ...restored,
+            local: currentLocal,
+          };
+          const restoredUi = saveVoiceConfig(next);
+          setConfig(restoredUi);
+          setCustomMirror(!matchMirrorPreset(restoredUi.local.modelURL));
+          setAddingLocalModel(false);
+          onChange?.(restoredUi);
           toast.success('已恢复默认设置');
         }}
       >

@@ -664,7 +664,7 @@ describe('配置持久化', () => {
     );
   });
 
-  it('语音设置恢复默认时把非默认下载源恢复为 ModelScope', async () => {
+  it('语音设置恢复默认时保留已下载的本地模型和下载源', async () => {
     updateVoiceConfig({
       local: {
         ...DEFAULT_VOICE_CONFIG.local,
@@ -677,7 +677,7 @@ describe('配置持久化', () => {
     await renderVoiceSettings();
     expect(
       document.querySelector<HTMLElement>(
-        '[role="radiogroup"][aria-label="模型下载源"] [aria-pressed="true"]',
+        '[aria-label="模型下载源"]',
       )?.textContent,
     ).toContain('hf-mirror');
 
@@ -693,12 +693,37 @@ describe('配置持久化', () => {
     });
     const restored = getVoiceConfig();
     expect(restored.cloud.baseURL).toBe(DEFAULT_VOICE_CONFIG.cloud.baseURL);
+    expect(restored.local.modelURL).toBe('https://hf-mirror.com/');
     expect(document.querySelector('.lk-voice-field input.lk-input')).toBeNull();
-    expect(
-      document.querySelector<HTMLElement>(
-        '[role="radiogroup"][aria-label="模型下载源"] [aria-pressed="true"]',
-      )?.textContent,
-    ).toContain('ModelScope');
+  });
+
+  it('已有本地模型时折叠模型选择，点击新增模型后才展开', async () => {
+    updateVoiceConfig({
+      engineId: 'local',
+      local: {
+        ...DEFAULT_VOICE_CONFIG.local,
+        modelId: 'Xenova/whisper-small',
+        modelReady: true,
+        downloadAccepted: true,
+      },
+    });
+    await renderVoiceSettings();
+    expect(document.querySelector('.lk-voice-field [aria-label="离线模型"]')).toBeNull();
+    expect(findButton('新增模型')).toBeTruthy();
+    expect(document.querySelector('.lk-alert-success')?.textContent).toContain('已下载');
+
+    await act(async () => {
+      findButton('新增模型')?.click();
+    });
+    expect(document.querySelector('.lk-voice-field [aria-label="离线模型"]')).toBeTruthy();
+    expect(findButton('下载模型')).toBeTruthy();
+  });
+
+  it('未下载本地模型时显示模型、供应源选择和下载按钮', async () => {
+    await renderVoiceSettings();
+    expect(document.querySelector('.lk-voice-field [aria-label="离线模型"]')).toBeTruthy();
+    expect(document.querySelector('[aria-label="模型下载源"]')?.textContent).toContain('ModelScope');
+    expect(findButton('下载模型')).toBeTruthy();
   });
 
   it('下载本地模型时隐藏下载按钮，只显示进度', async () => {
