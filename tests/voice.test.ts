@@ -1241,6 +1241,30 @@ describe('useVoiceInput：超时 / 权限 / 不支持', () => {
     expect(harness.voice.isRecording).toBe(true);
   });
 
+  it('本地模型未下载：上报 engine-not-configured，供界面直接打开语音设置', async () => {
+    const onError = vi.fn();
+    const context = makeContext({
+      getUserMedia: vi.fn(async () => makeStream().stream),
+    });
+    const local = normalizeVoiceConfig({
+      ...DEFAULT_VOICE_CONFIG,
+      engineId: 'local',
+      local: { ...DEFAULT_VOICE_CONFIG.local, modelReady: false },
+    });
+    const harness = await renderVoice(local, context, { onError });
+    await act(async () => {
+      await harness.voice.toggle();
+    });
+    await flush();
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: 'engine-not-configured',
+        message: '请先在语音输入设置中下载本地模型。',
+      }),
+    );
+    expect(harness.voice.error?.code).toBe('engine-not-configured');
+  });
+
   it('权限被拒绝：返回 error、不上抛、并停留在 idle 以便重试', async () => {
     const onError = vi.fn();
     const context = makeContext({

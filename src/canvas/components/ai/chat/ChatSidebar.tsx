@@ -43,6 +43,7 @@ interface Props {
   playback: FramePlaybackController;
   onClose: () => void;
   onSettings: () => void;
+  onVoiceSettings: () => void;
   onResize: (width: number) => void;
 }
 
@@ -119,6 +120,7 @@ export default function ChatSidebar({
   playback,
   onClose,
   onSettings,
+  onVoiceSettings,
   onResize,
 }: Props) {
   const { thread, setThread, switchThread, titles, ready, failed } =
@@ -152,7 +154,13 @@ export default function ChatSidebar({
   }, [configuring]);
   const voice = useVoiceInput({
     config: voiceConfig,
-    onError: (error) => toast.error(error.message),
+    onError: (error) => {
+      if (error.code === 'engine-not-configured') {
+        onVoiceSettings();
+        return;
+      }
+      toast.error(error.message);
+    },
     onTranscript: ({ text }) => {
       const field = input.current;
       const result = mergeTranscript(

@@ -70,6 +70,7 @@ it('续聊只新增眼镜后，继续引用原来的 101 个图形和 8 个新�
       onClose={vi.fn()}
       onResize={vi.fn()}
       onSettings={vi.fn()}
+      onVoiceSettings={vi.fn()}
     />,
   );
   const scope = () =>

@@ -1717,6 +1717,7 @@ export const Canvas: React.FC<CanvasProps> = ({
               onClose={() => setChatOpen(false)}
               onResize={setPanelWidth}
               onSettings={openModelSettings}
+              onVoiceSettings={() => setShowVoiceSettings(true)}
             />
           </div>
         </Suspense>

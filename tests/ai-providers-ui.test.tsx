@@ -248,7 +248,7 @@ describe('设置：API 提供商列表', () => {
 });
 
 describe('AI 侧栏：按提供商分组的模型下拉', () => {
-  const sidebar = (onSettings = vi.fn()) =>
+  const sidebar = (onSettings = vi.fn(), onVoiceSettings = vi.fn()) =>
     render(
       <ChatSidebar
         boardId="test"
@@ -256,6 +256,7 @@ describe('AI 侧栏：按提供商分组的模型下拉', () => {
         configuring={false}
         playback={{ state: { status: 'idle' } } as FramePlaybackController}
         onSettings={onSettings}
+        onVoiceSettings={onVoiceSettings}
         onClose={vi.fn()}
         onResize={vi.fn()}
       />,
@@ -272,6 +273,28 @@ describe('AI 侧栏：按提供商分组的模型下拉', () => {
     const settings = el.querySelector('.lk-chat-options');
     expect(settings?.textContent).toContain('自动微调上限');
     expect(settings?.querySelectorAll('button')).toHaveLength(1);
+  });
+
+  it('本地语音未下载模型时，点击麦克风直接打开语音设置', async () => {
+    const voice = await import('../src/voice');
+    voice.updateVoiceConfig({
+      engineId: 'local',
+      local: { ...voice.DEFAULT_VOICE_CONFIG.local, modelReady: false },
+    });
+    const onVoiceSettings = vi.fn();
+    const el = await sidebar(vi.fn(), onVoiceSettings);
+
+    const mic = el.querySelector<HTMLButtonElement>(
+      '[aria-label="语音输入"], [aria-label^="语音输入（"]',
+    );
+    if (!mic) throw new Error('找不到语音输入按钮');
+    await act(async () => {
+      mic.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    await flush(30);
+
+    expect(onVoiceSettings).toHaveBeenCalledTimes(1);
+    expect(el.textContent).not.toContain('请先在语音输入设置中下载本地模型');
   });
 
   it('下拉按提供商分组列出模型；搜索筛选；找不到可自定义并记住', async () => {
