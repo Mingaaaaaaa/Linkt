@@ -328,6 +328,16 @@
   border-color: var(--lk-accent-ring);
   box-shadow: var(--lk-shadow-sm);
 }
+.lk-chat-input-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.lk-chat-inline-mic {
+  flex: none;
+  margin-top: 1px;
+}
 .lk-chat-input {
   field-sizing: content;
   min-height: 50px;
@@ -342,7 +352,6 @@
   resize: none;
   font-size: 14px;
   line-height: 1.6;
-  margin-bottom: 8px;
 }
 .lk-chat-input::placeholder {
   color: var(--lk-text-muted);

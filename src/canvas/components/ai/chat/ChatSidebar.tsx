@@ -745,25 +745,33 @@ export default function ChatSidebar({
             onChange={(value) => setReference(value as Scope)}
           />
         </div>
-        <textarea
-          ref={input}
-          className="lk-chat-input"
-          aria-label="发送给画板助手"
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          placeholder="描述你的想法…"
-          rows={2}
-          onKeyDown={(event) => {
-            if (
-              event.key === 'Enter' &&
-              !event.shiftKey &&
-              !event.nativeEvent.isComposing
-            ) {
-              event.preventDefault();
-              void send(draft);
-            }
-          }}
-        />
+        <div className="lk-chat-input-row">
+          <MicButton
+            voice={voice}
+            size="md"
+            className="lk-chat-inline-mic"
+            disabled={!ready || !!pending || running}
+          />
+          <textarea
+            ref={input}
+            className="lk-chat-input"
+            aria-label="发送给画板助手"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            placeholder="描述你的想法…"
+            rows={2}
+            onKeyDown={(event) => {
+              if (
+                event.key === 'Enter' &&
+                !event.shiftKey &&
+                !event.nativeEvent.isComposing
+              ) {
+                event.preventDefault();
+                void send(draft);
+              }
+            }}
+          />
+        </div>
         <div className="lk-chat-row lk-chat-tools">
           <button
             type="button"
@@ -774,11 +782,6 @@ export default function ChatSidebar({
           >
             <AttachIcon size={18} />
           </button>
-          <MicButton
-            voice={voice}
-            size="sm"
-            disabled={!ready || !!pending || running}
-          />
           <button
             type="button"
             className="lk-icon-btn"

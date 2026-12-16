@@ -297,6 +297,17 @@ describe('AI 侧栏：按提供商分组的模型下拉', () => {
     expect(el.textContent).not.toContain('请先在语音输入设置中下载本地模型');
   });
 
+  it('麦克风位于输入框左侧，而不是附件工具栏中', async () => {
+    const el = await sidebar();
+    const inputRow = el.querySelector('.lk-chat-input-row');
+    const input = inputRow?.querySelector('textarea.lk-chat-input');
+    const mic = inputRow?.querySelector('.lk-mic');
+    expect(input).not.toBeNull();
+    expect(mic).not.toBeNull();
+    expect(mic?.nextElementSibling).toBe(input);
+    expect(el.querySelector('.lk-chat-tools .lk-mic')).toBeNull();
+  });
+
   it('下拉按提供商分组列出模型；搜索筛选；找不到可自定义并记住', async () => {
     const onOpen = vi.fn();
     const a = config.upsertProvider({
