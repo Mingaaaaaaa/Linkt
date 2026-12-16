@@ -59,7 +59,11 @@ it('云端使用用户选中的语言，不沿用旧配置的中文', () => {
   expect(cloudConfigOf({ ...DEFAULT_VOICE_CONFIG, language: 'auto' }).language).toBe('');
   expect(localConfigOf({ ...DEFAULT_VOICE_CONFIG, language: 'auto' }).language).toBe('');
 });
-import { createDownloadProgressTracker } from '../src/voice/engines/localWhisper';
+import {
+  createDownloadProgressTracker,
+  setTransformersLoaderForTest,
+  transcribeLocally,
+} from '../src/voice/engines/localWhisper';
 
 /**
  * 语音输入模块测试。
@@ -576,6 +580,102 @@ describe('引擎可用性检测', () => {
     await prepareLocalModel(DEFAULT_VOICE_CONFIG.local).catch(() => undefined);
     expect(localWhisperStore.state.status).toBe('error');
     expect(localWhisperStore.state.message).toBeTruthy();
+  });
+
+  it('有 WebGPU 时优先使用 GPU，并在识别时按 30 秒分块', async () => {
+    const transcriber = vi.fn(async () => ({ text: ' 你好 ' }));
+    const pipeline = vi.fn(async () => transcriber);
+    const mod = {
+      pipeline,
+      env: {
+        backends: { onnx: { wasm: {} as Record<string, unknown> } },
+      },
+    };
+    setTransformersLoaderForTest(async () => ({ mod: mod as never, cdnBase: 'https://cdn.test/' }));
+    const originalGpu = Object.getOwnPropertyDescriptor(navigator, 'gpu');
+    const originalCrossOrigin = Object.getOwnPropertyDescriptor(globalThis, 'crossOriginIsolated');
+    const originalOffline = Object.getOwnPropertyDescriptor(globalThis, 'OfflineAudioContext');
+    class MockOfflineAudioContext {
+      sampleRate = 16000;
+      decodeAudioData = async () => ({
+        sampleRate: 16000,
+        getChannelData: () => new Float32Array([0, 0, 0]),
+      });
+    }
+    Object.defineProperty(globalThis, 'OfflineAudioContext', {
+      configurable: true,
+      value: MockOfflineAudioContext,
+    });
+    Object.defineProperty(navigator, 'gpu', { configurable: true, value: { requestAdapter: vi.fn() } });
+    Object.defineProperty(globalThis, 'crossOriginIsolated', { configurable: true, value: false });
+    try {
+      await transcribeLocally(new Blob(['audio']), DEFAULT_VOICE_CONFIG.local);
+      expect(pipeline).toHaveBeenCalledWith(
+        'automatic-speech-recognition',
+        DEFAULT_VOICE_CONFIG.local.modelId,
+        expect.objectContaining({
+          device: 'webgpu',
+          dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' },
+        }),
+      );
+      expect(transcriber).toHaveBeenCalledWith(
+        expect.any(Float32Array),
+        expect.objectContaining({
+          chunk_length_s: 30,
+          stride_length_s: 5,
+          task: 'transcribe',
+        }),
+      );
+    } finally {
+      setTransformersLoaderForTest(null);
+      if (originalOffline) Object.defineProperty(globalThis, 'OfflineAudioContext', originalOffline);
+      else delete (globalThis as { OfflineAudioContext?: unknown }).OfflineAudioContext;
+      if (originalGpu) Object.defineProperty(navigator, 'gpu', originalGpu);
+      else delete (navigator as { gpu?: unknown }).gpu;
+      if (originalCrossOrigin) Object.defineProperty(globalThis, 'crossOriginIsolated', originalCrossOrigin);
+      else delete (globalThis as { crossOriginIsolated?: unknown }).crossOriginIsolated;
+    }
+  });
+
+  it('WebGPU 初始化失败时自动回退到 WASM，不直接报错', async () => {
+    const transcriber = vi.fn(async () => ({ text: '回退成功' }));
+    const pipeline = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('WebGPU unavailable'))
+      .mockResolvedValueOnce(transcriber);
+    const mod = {
+      pipeline,
+      env: { backends: { onnx: { wasm: {} as Record<string, unknown> } } },
+    };
+    setTransformersLoaderForTest(async () => ({ mod: mod as never, cdnBase: 'https://cdn.test/' }));
+    const originalGpu = Object.getOwnPropertyDescriptor(navigator, 'gpu');
+    const originalOffline = Object.getOwnPropertyDescriptor(globalThis, 'OfflineAudioContext');
+    class MockOfflineAudioContext {
+      sampleRate = 16000;
+      decodeAudioData = async () => ({
+        sampleRate: 16000,
+        getChannelData: () => new Float32Array([0, 0, 0]),
+      });
+    }
+    Object.defineProperty(globalThis, 'OfflineAudioContext', {
+      configurable: true,
+      value: MockOfflineAudioContext,
+    });
+    Object.defineProperty(navigator, 'gpu', { configurable: true, value: { requestAdapter: vi.fn() } });
+    try {
+      const text = await transcribeLocally(new Blob(['audio']), DEFAULT_VOICE_CONFIG.local);
+      expect(text).toBe('回退成功');
+      expect(pipeline).toHaveBeenCalledTimes(2);
+      expect(pipeline.mock.calls[1]?.[2]).toEqual(
+        expect.objectContaining({ dtype: 'q8' }),
+      );
+    } finally {
+      setTransformersLoaderForTest(null);
+      if (originalOffline) Object.defineProperty(globalThis, 'OfflineAudioContext', originalOffline);
+      else delete (globalThis as { OfflineAudioContext?: unknown }).OfflineAudioContext;
+      if (originalGpu) Object.defineProperty(navigator, 'gpu', originalGpu);
+      else delete (navigator as { gpu?: unknown }).gpu;
+    }
   });
 
   it('checkAllEngines 一次返回三个引擎的结果', () => {

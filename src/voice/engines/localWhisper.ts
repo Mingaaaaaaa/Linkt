@@ -256,6 +256,21 @@ type TransformersModule = {
   };
 };
 
+type TransformersLoader = () => Promise<{ mod: TransformersModule; cdnBase: string }>;
+
+let transformersLoader: TransformersLoader | null = null;
+
+/** 当前浏览器是否具备 WebGPU；有则优先用 GPU，失败会回退 WASM */
+const hasWebGPU = (): boolean =>
+  typeof navigator !== 'undefined' && Boolean((navigator as { gpu?: unknown }).gpu);
+
+/** 测试专用：替换 Transformers.js 模块加载器，不参与真实构建流程。 */
+export const setTransformersLoaderForTest = (
+  loader: TransformersLoader | null,
+): void => {
+  transformersLoader = loader;
+};
+
 /** 并发探活选出当前网络最快的 CDN，再加载 Transformers.js（避免首源被墙时死等） */
 const pickFastestCdnBase = async (timeoutMs = 5000): Promise<string | null> => {
   return new Promise((resolve) => {
@@ -296,6 +311,7 @@ const importTransformers = async (): Promise<{
   mod: TransformersModule;
   cdnBase: string;
 }> => {
+  if (transformersLoader) return transformersLoader();
   const fastest = await pickFastestCdnBase();
   const candidates = fastest
     ? [fastest, ...TRANSFORMERS_CDN_BASES.filter((b) => b !== fastest)]
@@ -340,13 +356,6 @@ const loadPipeline = async (
   const { mod, cdnBase } = await importTransformers();
   signal.throwIfAborted();
 
-  // 单线程 WASM：兼容性最好，不需要 COOP/COEP 跨源隔离头
-  // 并将 wasmPaths 指向已命中的 CDN，避免再次请求超时的 cdn.jsdelivr.net
-  const wasmBackend = mod.env?.backends?.onnx?.wasm;
-  if (wasmBackend) {
-    wasmBackend.numThreads = 1;
-    wasmBackend.wasmPaths = cdnBase;
-  }
   if (mod.env) {
     mod.env.allowLocalModels = false;
     mod.env.remoteHost = remoteHost;
@@ -361,25 +370,56 @@ const loadPipeline = async (
     const trackProgress = createDownloadProgressTracker(size && size * 1024 * 1024);
     let lastEmitAt = 0;
     let lastPct = -1;
-    pipe = await mod.pipeline('automatic-speech-recognition', modelId, {
-      dtype: 'q8',
-      progress_callback: (event: DownloadProgressEvent) => {
-        const next = trackProgress(event);
-        if (!next) return;
-        const pct = Math.round(next.ratio * 100);
-        const now = Date.now();
-        if (
-          pct === lastPct &&
-          event.status !== 'done' &&
-          now - lastEmitAt < 180
-        ) {
-          return;
-        }
-        lastPct = pct;
-        lastEmitAt = now;
-        onProgress(next.ratio, next.message);
-      },
-    });
+    const configureWasm = () => {
+      const wasmBackend = mod.env?.backends?.onnx?.wasm;
+      if (!wasmBackend) return;
+      const isolated = Boolean(globalThis.crossOriginIsolated);
+      const recommended =
+        typeof navigator !== 'undefined'
+          ? Math.min(
+              4,
+              Math.max(1, Math.floor((navigator.hardwareConcurrency || 2) / 2)),
+            )
+          : 1;
+      wasmBackend.numThreads = isolated ? recommended : 1;
+      wasmBackend.wasmPaths = cdnBase;
+    };
+    const progress = (event: DownloadProgressEvent) => {
+      const next = trackProgress(event);
+      if (!next) return;
+      const pct = Math.round(next.ratio * 100);
+      const now = Date.now();
+      if (pct === lastPct && event.status !== 'done' && now - lastEmitAt < 180)
+        return;
+      lastPct = pct;
+      lastEmitAt = now;
+      onProgress(next.ratio, next.message);
+    };
+    try {
+      configureWasm();
+      const useWebGPU = hasWebGPU();
+      pipe = await mod.pipeline('automatic-speech-recognition', modelId, {
+        // Whisper 在 WebGPU 下使用 fp32 encoder + q4 decoder，避免 q8 decoder 的数值异常。
+        // WASM 下使用 q8，兼容旧浏览器与没有 WebGPU 的环境。
+        ...(useWebGPU
+          ? {
+              device: 'webgpu' as const,
+              dtype: {
+                encoder_model: 'fp32',
+                decoder_model_merged: 'q4',
+              },
+            }
+          : { dtype: 'q8' }),
+        progress_callback: progress,
+      });
+    } catch (error) {
+      if (!hasWebGPU()) throw error;
+      console.warn('WebGPU Whisper 初始化失败，回退到 WASM', error);
+      pipe = await mod.pipeline('automatic-speech-recognition', modelId, {
+        dtype: 'q8',
+        progress_callback: progress,
+      });
+    }
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw createVoiceError(
@@ -515,6 +555,10 @@ export const transcribeLocally = async (
   const result = await pipe(samples, {
     ...(config.language && { language: config.language }),
     task: 'transcribe',
+    // Whisper 的 encoder 固定处理 30 秒窗口；长录音按 30 秒分块并保留 5 秒重叠，
+    // 避免把所有音频拼成一个超长序列后一次性推理。
+    chunk_length_s: 30,
+    stride_length_s: 5,
   });
 
   const text = Array.isArray(result)
