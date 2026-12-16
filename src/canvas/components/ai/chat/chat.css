@@ -334,9 +334,18 @@
   gap: 6px;
   margin-bottom: 8px;
 }
+.lk-chat-send-area {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-left: 3px;
+  flex: none;
+}
+.lk-chat-send-area .lk-chat-send {
+  margin-left: 0;
+}
 .lk-chat-inline-mic {
   flex: none;
-  margin-top: 1px;
 }
 .lk-chat-input {
   field-sizing: content;

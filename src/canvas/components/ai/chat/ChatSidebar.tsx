@@ -746,12 +746,6 @@ export default function ChatSidebar({
           />
         </div>
         <div className="lk-chat-input-row">
-          <MicButton
-            voice={voice}
-            size="md"
-            className="lk-chat-inline-mic"
-            disabled={!ready || !!pending || running}
-          />
           <textarea
             ref={input}
             className="lk-chat-input"
@@ -831,7 +825,14 @@ export default function ChatSidebar({
               配置模型
             </button>
           )}
-          {pending || running ? (
+          <div className="lk-chat-send-area">
+            <MicButton
+              voice={voice}
+              size="sm"
+              className="lk-chat-inline-mic"
+              disabled={!ready || !!pending || running}
+            />
+            {pending || running ? (
             <button
               type="button"
               className="lk-chat-send"
@@ -855,6 +856,7 @@ export default function ChatSidebar({
               <SendIcon size={18} strokeWidth={2.2} />
             </button>
           )}
+          </div>
         </div>
       </div>
     </aside>
