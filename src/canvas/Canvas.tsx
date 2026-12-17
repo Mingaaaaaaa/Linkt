@@ -28,7 +28,10 @@ import {
 import { PenOverlay, useFramePlayback } from './components/ai/frame';
 import './components/DialogForms.css';
 import { ModelSettings } from './components/ai/ModelSettings';
-import { VoiceSettings } from './components/ai/VoiceSettings';
+import {
+  VoiceSettings,
+  VoiceSettingsResetButton,
+} from './components/ai/VoiceSettings';
 import { BoardSwitcher } from './components/BoardSwitcher';
 import { ContextMenu } from './components/ContextMenu';
 import { type SaveState, SaveStatus } from './components/SaveStatus';
@@ -1686,13 +1689,16 @@ export const Canvas: React.FC<CanvasProps> = ({
           title="语音输入"
           width={560}
           footer={
-            <button
-              type="button"
-              className="lk-btn lk-btn-primary"
-              onClick={() => setShowVoiceSettings(false)}
-            >
-              完成
-            </button>
+            <>
+              <VoiceSettingsResetButton />
+              <button
+                type="button"
+                className="lk-btn lk-btn-primary"
+                onClick={() => setShowVoiceSettings(false)}
+              >
+                完成
+              </button>
+            </>
           }
         >
           <VoiceSettings />

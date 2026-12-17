@@ -64,6 +64,7 @@ import {
   setTransformersLoaderForTest,
   transcribeLocally,
 } from '../src/voice/engines/localWhisper';
+import { VoiceSettingsResetButton } from '../src/canvas/components/ai/VoiceSettings';
 
 /**
  * 语音输入模块测试。
@@ -681,9 +682,9 @@ describe('引擎可用性检测', () => {
   it('checkAllEngines 一次返回三个引擎的结果', () => {
     const list = checkAllEngines(DEFAULT_VOICE_CONFIG);
     expect(list.map((item) => item.engineId)).toEqual([
-      'browser',
-      'cloud',
       'local',
+      'cloud',
+      'browser',
     ]);
   });
 
@@ -764,6 +765,31 @@ describe('配置持久化', () => {
     );
   });
 
+  it('语音设置恢复默认按钮渲染到设置面板中，具体位置由弹窗 footer 决定', async () => {
+    updateVoiceConfig({
+      local: {
+        ...DEFAULT_VOICE_CONFIG.local,
+        modelURL: 'https://hf-mirror.com/',
+        modelReady: true,
+      },
+    });
+    await renderVoiceSettings();
+    expect(findButton('恢复默认')).toBeUndefined();
+  });
+
+  it('识别引擎按本地、云端、系统顺序横向排列，引擎名称不含浏览器原生文案', async () => {
+    await renderVoiceSettings();
+    const engines = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('.lk-voice-engines button'),
+    );
+    expect(engines.map((button) => button.querySelector('.lk-voice-engine-name')?.textContent)).toEqual([
+      '本地模型',
+      '云端语音',
+      '系统语音',
+    ]);
+    expect(engines[0]?.className).toContain('is-selected');
+  });
+
   it('语音设置恢复默认时保留已下载的本地模型和下载源', async () => {
     updateVoiceConfig({
       local: {
@@ -775,29 +801,26 @@ describe('配置持久化', () => {
       },
     });
     await renderVoiceSettings();
-    expect(
-      document.querySelector<HTMLElement>(
-        '[aria-label="模型下载源"]',
-      )?.textContent,
-    ).toContain('hf-mirror');
-
+    const restore = document.createElement('div');
+    document.body.appendChild(restore);
+    const restoreRoot = createRoot(restore);
     await act(async () => {
-      const restore = findButton('恢复默认');
-      const props = restore
-        ? Object.entries(restore).find(([key]) => key.startsWith('__reactProps'))
-        : undefined;
-      const onClick = (props?.[1] as { onClick?: () => void } | undefined)
-        ?.onClick;
+      restoreRoot.render(createElement(VoiceSettingsResetButton));
+    });
+    await act(async () => {
+      const props = Object.entries(restore.querySelector('button') ?? {}).find(([key]) => key.startsWith('__reactProps'));
+      const onClick = (props?.[1] as { onClick?: () => void } | undefined)?.onClick;
       if (!onClick) throw new Error('找不到恢复默认处理器');
       onClick();
     });
+    restoreRoot.unmount();
+    restore.remove();
     const restored = getVoiceConfig();
     expect(restored.cloud.baseURL).toBe(DEFAULT_VOICE_CONFIG.cloud.baseURL);
     expect(restored.local.modelURL).toBe('https://hf-mirror.com/');
-    expect(document.querySelector('.lk-voice-field input.lk-input')).toBeNull();
   });
 
-  it('已有本地模型时折叠模型选择，点击新增模型后才展开', async () => {
+  it('已有本地模型时只显示就绪状态和新增模型，不显示下载配置', async () => {
     updateVoiceConfig({
       engineId: 'local',
       local: {
@@ -808,14 +831,17 @@ describe('配置持久化', () => {
       },
     });
     await renderVoiceSettings();
-    expect(document.querySelector('.lk-voice-field [aria-label="离线模型"]')).toBeNull();
+    expect(document.querySelector('[aria-label="模型下载源"]')).toBeNull();
+    expect(document.querySelector('[aria-label="离线模型"]')).toBeNull();
+    expect(findButton('下载模型')).toBeUndefined();
     expect(findButton('新增模型')).toBeTruthy();
     expect(document.querySelector('.lk-alert-success')?.textContent).toContain('已下载');
 
     await act(async () => {
-      findButton('新增模型')?.click();
+      findButton('新增模型')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
-    expect(document.querySelector('.lk-voice-field [aria-label="离线模型"]')).toBeTruthy();
+    expect(document.querySelector('[aria-label="模型下载源"]')).toBeTruthy();
+    expect(document.querySelector('[aria-label="离线模型"]')).toBeTruthy();
     expect(findButton('下载模型')).toBeTruthy();
   });
 

@@ -19,24 +19,24 @@ import { createLocalWhisperEngine } from './localWhisper';
  * 新增引擎（如阿里云 / 讯飞）只需实现 VoiceEngine、注册一行、加一个配置字段。
  */
 
-export const VOICE_ENGINE_IDS: VoiceEngineId[] = ['browser', 'cloud', 'local'];
+export const VOICE_ENGINE_IDS: VoiceEngineId[] = ['local', 'cloud', 'browser'];
 
 /** 设置界面的引擎展示信息 */
 export const VOICE_ENGINE_LABELS: Record<
   VoiceEngineId,
   { label: string; description: string }
 > = {
-  browser: {
-    label: '浏览器原生',
-    description: '免费、带实时结果；Chrome 依赖 Google 服务，国内网络可能受限',
+  local: {
+    label: '本地模型',
+    description: '隐私优先，模型就绪后可离线使用',
   },
   cloud: {
-    label: '云端 Whisper',
-    description: '识别准确、支持多语言；需自备 OpenAI 兼容地址与 API Key',
+    label: '云端语音',
+    description: '使用你自己的 OpenAI 兼容语音服务',
   },
-  local: {
-    label: '本地离线 Whisper',
-    description: '音频不出本机，首次需下载模型和运行库',
+  browser: {
+    label: '系统语音',
+    description: '使用浏览器提供的语音识别，可能需要联网',
   },
 };
 

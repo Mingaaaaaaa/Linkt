@@ -494,6 +494,11 @@ textarea {
   background: var(--lk-surface-subtle);
 }
 
+/* 重置类操作放在底部左侧，主动作留在右侧。 */
+.lk-modal-footer > :first-child:not(:last-child) {
+  margin-right: auto;
+}
+
 /* ---------------------------------------------------------------- 分段控件 */
 .lk-segmented {
   display: inline-flex;

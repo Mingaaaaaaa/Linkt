@@ -32,9 +32,15 @@
 
 /* 引擎卡片 */
 .lk-voice-engines {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (max-width: 560px) {
+  .lk-voice-engines {
+    grid-template-columns: 1fr;
+  }
 }
 
 .lk-voice-engine {
@@ -179,6 +185,10 @@
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.lk-voice-add-model {
+  margin-left: auto;
 }
 
 .lk-voice-actions {

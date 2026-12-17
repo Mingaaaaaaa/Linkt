@@ -35,6 +35,32 @@ interface VoiceSettingsProps {
   onChange?: (config: VoiceConfig) => void;
 }
 
+/** 语音设置弹窗底部的重置操作。 */
+export const VoiceSettingsResetButton: React.FC<
+  Pick<VoiceSettingsProps, 'onChange'> & { disabled?: boolean }
+> = ({ onChange, disabled = false }) => (
+  <button
+    type="button"
+    className="lk-btn lk-btn-ghost lk-btn-sm"
+    disabled={disabled}
+    onClick={() => {
+      if (disabled) return;
+      const currentLocal = getVoiceConfig().local;
+      const restored = resetVoiceConfig();
+      localWhisperStore.reset();
+      const next = {
+        ...restored,
+        local: currentLocal,
+      };
+      const restoredUi = saveVoiceConfig(next);
+      onChange?.(restoredUi);
+      toast.success('已恢复默认设置');
+    }}
+  >
+    恢复默认
+  </button>
+);
+
 /** 引擎状态标签 */
 const availabilityHint = (
   item: EngineAvailability,
@@ -302,66 +328,62 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
       {/* 本地模型 */}
       {config.engineId === 'local' ? (
         <div className="lk-voice-panel">
-          <div className="lk-voice-field">
-            <span className="lk-voice-label">下载源</span>
-            <Select
-              aria-label="模型下载源"
-              disabled={preparing || (localReady && !addingLocalModel)}
-              searchable={false}
-              value={customMirror ? '__custom__' : (matchMirrorPreset(config.local.modelURL)?.id ?? '')}
-              options={[
-                ...LOCAL_WHISPER_MIRRORS.map((mirror) => ({
-                  value: mirror.id,
-                  label: `${mirror.label} · ${mirror.desc}`,
-                })),
-                { value: '__custom__', label: '自定义地址' },
-              ]}
-              onChange={(value) => {
-                if (value === '__custom__') {
-                  setCustomMirror(true);
-                  return;
-                }
-                const mirror = LOCAL_WHISPER_MIRRORS.find((item) => item.id === value);
-                if (!mirror) return;
-                setCustomMirror(false);
-                replaceLocalModel({ modelURL: mirror.url });
-              }}
-            />
-          </div>
-
-          {customMirror ? (
-            <label className="lk-voice-field">
-              <span className="lk-voice-label">自定义镜像地址</span>
-              <input
-                className="lk-input"
-                value={config.local.modelURL}
-                disabled={preparing}
-                onChange={(e) => replaceLocalModel({ modelURL: e.target.value })}
-                placeholder="https://your-mirror.example.com/models/"
-                spellCheck={false}
-              />
-            </label>
-          ) : null}
-
           {localReady && !showLocalModelSetup ? (
-            <>
-              <div className="lk-alert lk-alert-success">
-                {localStatus.status === 'ready'
-                  ? '本地模型已就绪，可以离线识别。'
-                  : '已下载，首次识别时会加载模型。'}
-              </div>
-              <div className="lk-voice-actions">
-                <button
-                  type="button"
-                  className="lk-btn lk-btn-ghost lk-btn-sm"
-                  onClick={() => setAddingLocalModel(true)}
-                >
-                  新增模型
-                </button>
-              </div>
-            </>
+            <div className="lk-alert lk-alert-success">
+              {localStatus.status === 'ready'
+                ? '本地模型已就绪，可以离线识别。'
+                : '已下载，首次识别时会加载模型。'}
+              <button
+                type="button"
+                className="lk-btn lk-btn-ghost lk-btn-sm lk-voice-add-model"
+                onClick={() => setAddingLocalModel(true)}
+              >
+                新增模型
+              </button>
+            </div>
           ) : (
             <>
+              <div className="lk-voice-field">
+                <span className="lk-voice-label">下载源</span>
+                <Select
+                  aria-label="模型下载源"
+                  disabled={preparing}
+                  searchable={false}
+                  value={customMirror ? '__custom__' : (matchMirrorPreset(config.local.modelURL)?.id ?? '')}
+                  options={[
+                    ...LOCAL_WHISPER_MIRRORS.map((mirror) => ({
+                      value: mirror.id,
+                      label: `${mirror.label} · ${mirror.desc}`,
+                    })),
+                    { value: '__custom__', label: '自定义地址' },
+                  ]}
+                  onChange={(value) => {
+                    if (value === '__custom__') {
+                      setCustomMirror(true);
+                      return;
+                    }
+                    const mirror = LOCAL_WHISPER_MIRRORS.find((item) => item.id === value);
+                    if (!mirror) return;
+                    setCustomMirror(false);
+                    replaceLocalModel({ modelURL: mirror.url });
+                  }}
+                />
+              </div>
+
+              {customMirror ? (
+                <label className="lk-voice-field">
+                  <span className="lk-voice-label">自定义镜像地址</span>
+                  <input
+                    className="lk-input"
+                    value={config.local.modelURL}
+                    disabled={preparing}
+                    onChange={(e) => replaceLocalModel({ modelURL: e.target.value })}
+                    placeholder="https://your-mirror.example.com/models/"
+                    spellCheck={false}
+                  />
+                </label>
+              ) : null}
+
               {addingLocalModel || !localReady ? (
                 <div className="lk-voice-field">
                   <span className="lk-voice-label">离线模型</span>
@@ -569,29 +591,6 @@ export const VoiceSettings: React.FC<VoiceSettingsProps> = ({ onChange }) => {
         ) : null}
       </section>
 
-      <button
-        type="button"
-        className="lk-btn lk-btn-ghost lk-btn-sm"
-        disabled={preparing}
-        onClick={() => {
-          if (preparing) return;
-          const currentLocal = getVoiceConfig().local;
-          const restored = resetVoiceConfig();
-          localWhisperStore.reset();
-          const next = {
-            ...restored,
-            local: currentLocal,
-          };
-          const restoredUi = saveVoiceConfig(next);
-          setConfig(restoredUi);
-          setCustomMirror(!matchMirrorPreset(restoredUi.local.modelURL));
-          setAddingLocalModel(false);
-          onChange?.(restoredUi);
-          toast.success('已恢复默认设置');
-        }}
-      >
-        恢复默认
-      </button>
     </div>
   );
 };
